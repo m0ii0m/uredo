@@ -1,5 +1,8 @@
 //! uredo — a free and open source graphical Git client.
 
+// Do not open a console window next to the app on Windows release builds.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod app;
 mod git;
 mod graph;

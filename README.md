@@ -41,6 +41,33 @@ cargo run --release -- ~/path/to/repo  # open a repository directly
 cargo test
 ```
 
+## Download
+
+Prebuilt binaries for Linux, Windows and macOS are attached to each
+[GitHub release](https://github.com/m0ii0m/uredo/releases). `git` must be installed.
+
+- **Linux**: built on the latest Ubuntu, so it needs a recent glibc.
+- **macOS**: the binary is not signed. Remove the quarantine flag before the first run:
+  `xattr -d com.apple.quarantine ./uredo`
+
+## Releasing
+
+uredo follows [Semantic Versioning](https://semver.org/). To publish version `X.Y.Z`:
+
+1. Set `version = "X.Y.Z"` in `Cargo.toml`, then run `cargo build` so that `Cargo.lock` is updated.
+2. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` and add a new empty
+   `## [Unreleased]` section above it.
+3. Commit, then tag and push:
+   ```sh
+   git commit -am "Release vX.Y.Z"
+   git tag vX.Y.Z
+   git push origin main vX.Y.Z
+   ```
+
+The `Release` workflow then checks that the tag matches `Cargo.toml`, builds the binaries for every
+platform and publishes a GitHub release whose notes come from the changelog. Tags containing a `-`
+(such as `v0.2.0-beta.1`) are published as pre-releases.
+
 ## License
 
 GPL-3.0-or-later, see [LICENSE](LICENSE). Dependency licenses are checked by `cargo-deny` in CI.

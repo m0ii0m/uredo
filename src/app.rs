@@ -400,6 +400,11 @@ impl UredoApp {
                 ui.menu_button("Affichage", |ui| {
                     egui::widgets::global_theme_preference_buttons(ui);
                 });
+                ui.menu_button("Aide", |ui| {
+                    if ui.button("À propos de uredo").clicked() {
+                        actions.push(Action::Dialog(Dialog::About));
+                    }
+                });
                 ui.separator();
                 // Repository tabs.
                 for (i, t) in self.tabs.iter().enumerate() {

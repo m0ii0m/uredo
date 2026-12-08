@@ -9,6 +9,8 @@ pub fn show(ui: &mut Ui, recent: &[PathBuf], actions: &mut Vec<Action>) {
     ui.vertical_centered(|ui| {
         ui.add_space(ui.available_height() * 0.15);
         ui.heading(RichText::new("uredo").size(40.0).strong());
+        ui.weak(format!("Version {}", env!("CARGO_PKG_VERSION")));
+        ui.add_space(4.0);
         ui.label("Un client Git graphique, libre et écrit en Rust.");
         ui.add_space(24.0);
         ui.horizontal(|ui| {

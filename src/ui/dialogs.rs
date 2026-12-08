@@ -41,6 +41,7 @@ pub enum Dialog {
         title: String,
         text: String,
     },
+    About,
 }
 
 impl Dialog {
@@ -279,6 +280,27 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog, actions: &mut Vec<Action>)
                     actions.push(Action::Git(op.clone()));
                 }
                 ok
+            }
+            Dialog::About => {
+                ui.vertical_centered(|ui| {
+                    ui.heading(RichText::new("uredo").strong());
+                    ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+                    ui.add_space(6.0);
+                    ui.label("Un client Git graphique, libre et écrit en Rust.");
+                    ui.label("Licence GPL-3.0-or-later");
+                    ui.hyperlink(env!("CARGO_PKG_REPOSITORY"));
+                });
+                ui.add_space(8.0);
+                let mut c = Choice::None;
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button("Fermer").clicked() {
+                        c = Choice::Cancel;
+                    }
+                });
+                if ui.input(|i| i.key_pressed(Key::Enter)) {
+                    c = Choice::Cancel;
+                }
+                c
             }
             Dialog::Error { title, text } => {
                 ui.heading(RichText::new(title.as_str()).color(ui.visuals().error_fg_color));
