@@ -1,3 +1,29 @@
-fn main() {
-    println!("Hello, world!");
+//! uredo — a free and open source graphical Git client.
+
+mod app;
+mod git;
+mod graph;
+mod ui;
+
+use std::path::PathBuf;
+
+use eframe::egui;
+
+fn main() -> eframe::Result {
+    // `uredo [path]` opens the given repository directly.
+    let cli_path = std::env::args_os().nth(1).map(PathBuf::from);
+
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("uredo")
+            .with_app_id("uredo")
+            .with_inner_size([1280.0, 800.0])
+            .with_min_inner_size([800.0, 500.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "uredo",
+        options,
+        Box::new(|cc| Ok(Box::new(app::UredoApp::new(cc, cli_path)))),
+    )
 }

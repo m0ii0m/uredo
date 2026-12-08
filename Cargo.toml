@@ -5,3 +5,10 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 
 [dependencies]
+anyhow = "1.0.105"
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+eframe = { version = "0.38.0", features = ["persistence"] }
+egui_extras = "0.38"
+git2 = { version = "0.21.0", default-features = false }
+rfd = "0.18.0"
+serde = { version = "1.0.229", features = ["derive"] }

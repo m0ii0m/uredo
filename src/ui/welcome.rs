@@ -1,0 +1,58 @@
+use std::path::PathBuf;
+
+use eframe::egui::{self, RichText, Ui};
+
+use crate::app::Action;
+use crate::ui::Dialog;
+
+pub fn show(ui: &mut Ui, recent: &[PathBuf], actions: &mut Vec<Action>) {
+    ui.vertical_centered(|ui| {
+        ui.add_space(ui.available_height() * 0.15);
+        ui.heading(RichText::new("uredo").size(40.0).strong());
+        ui.label("Un client Git graphique, libre et écrit en Rust.");
+        ui.add_space(24.0);
+        ui.horizontal(|ui| {
+            // Center the three buttons.
+            let w = 3.0 * 170.0 + 2.0 * ui.spacing().item_spacing.x;
+            ui.add_space(((ui.available_width() - w) / 2.0).max(0.0));
+            let size = egui::vec2(170.0, 36.0);
+            if ui
+                .add(egui::Button::new("📂 Ouvrir un dépôt…").min_size(size))
+                .clicked()
+            {
+                actions.push(Action::PickRepo);
+            }
+            if ui
+                .add(egui::Button::new("⬇ Cloner…").min_size(size))
+                .clicked()
+            {
+                actions.push(Action::Dialog(Dialog::clone_repo()));
+            }
+            if ui
+                .add(egui::Button::new("✨ Créer un dépôt…").min_size(size))
+                .clicked()
+            {
+                actions.push(Action::InitRepo);
+            }
+        });
+        if !recent.is_empty() {
+            ui.add_space(32.0);
+            ui.strong("Dépôts récents");
+            ui.add_space(8.0);
+            for p in recent {
+                let name = p
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let r = ui
+                    .link(RichText::new(name).size(15.0))
+                    .on_hover_text(p.display().to_string());
+                if r.clicked() {
+                    actions.push(Action::OpenRepo(p.clone()));
+                }
+                ui.weak(p.display().to_string());
+                ui.add_space(4.0);
+            }
+        }
+    });
+}

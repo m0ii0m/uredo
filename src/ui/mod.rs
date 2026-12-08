@@ -1,0 +1,10 @@
+pub mod dialogs;
+pub mod diff;
+pub mod history;
+pub mod sidebar;
+pub mod status;
+pub mod toolbar;
+pub mod welcome;
+pub mod widgets;
+
+pub use dialogs::Dialog;

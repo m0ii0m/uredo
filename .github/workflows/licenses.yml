@@ -1,11 +1,11 @@
-name: Licences
+name: Licenses
 
 on:
   push:
   pull_request:
 
 jobs:
-  licences:
+  licenses:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

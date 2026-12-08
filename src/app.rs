@@ -1,0 +1,554 @@
+use std::path::{Path, PathBuf};
+
+use eframe::egui::{self, Align, Layout, RichText, ViewportCommand};
+use git2::Oid;
+use serde::{Deserialize, Serialize};
+
+use crate::git::{FileDiff, FileEntry, Op, OpResult, Repo, Snapshot, Worker};
+use crate::graph::{self, GraphRow};
+use crate::ui::{self, Dialog};
+
+const STORAGE_KEY: &str = "uredo";
+const MAX_RECENT: usize = 15;
+
+/// State saved between sessions.
+#[derive(Default, Serialize, Deserialize)]
+struct Persisted {
+    recent: Vec<PathBuf>,
+    tabs: Vec<PathBuf>,
+    active: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum View {
+    Status,
+    History,
+}
+
+/// Something the user asked for while the UI was being drawn. Collected
+/// during the frame and applied at the end, to keep borrowing simple.
+pub enum Action {
+    Git(Op),
+    Dialog(Dialog),
+    Refresh,
+    SelectView(View),
+    SelectCommit(Oid),
+    SelectCommitFile(usize),
+    SelectWorkdirFile { staged: bool, path: String },
+    OpenRepo(PathBuf),
+    PickRepo,
+    InitRepo,
+    SwitchTab(usize),
+    CloseTab(usize),
+}
+
+/// An open repository and everything displayed about it.
+pub struct RepoTab {
+    pub repo: Repo,
+    pub snap: Snapshot,
+    pub graph: Vec<GraphRow>,
+    pub view: View,
+    pub selected_commit: Option<Oid>,
+    pub commit_files: Vec<(FileEntry, FileDiff)>,
+    pub selected_commit_file: Option<usize>,
+    /// Selected working-copy file: (staged?, path).
+    pub selected_wd: Option<(bool, String)>,
+    pub wd_diff: Option<FileDiff>,
+    pub commit_msg: String,
+    pub amend: bool,
+    pub push_after: bool,
+    /// Scroll the history so that the selected commit is visible.
+    pub scroll_to_commit: bool,
+}
+
+impl RepoTab {
+    fn open(path: &Path) -> anyhow::Result<Self> {
+        let mut repo = Repo::open(path)?;
+        let snap = repo.snapshot()?;
+        let view = if snap.status.is_clean() {
+            View::History
+        } else {
+            View::Status
+        };
+        let mut tab = Self {
+            graph: graph::layout(&snap.commits),
+            repo,
+            snap,
+            view,
+            selected_commit: None,
+            commit_files: Vec::new(),
+            selected_commit_file: None,
+            selected_wd: None,
+            wd_diff: None,
+            commit_msg: String::new(),
+            amend: false,
+            push_after: false,
+            scroll_to_commit: false,
+        };
+        tab.prefill_message();
+        tab.select_default();
+        Ok(tab)
+    }
+
+    pub fn refresh(&mut self) -> anyhow::Result<()> {
+        self.snap = self.repo.snapshot()?;
+        self.graph = graph::layout(&self.snap.commits);
+        if let Some(id) = self.selected_commit
+            && !self.snap.commits.iter().any(|c| c.id == id)
+        {
+            self.selected_commit = None;
+            self.commit_files.clear();
+            self.selected_commit_file = None;
+        }
+        // Keep the selected working-copy file if it is still listed.
+        if let Some((staged, path)) = self.selected_wd.clone() {
+            let list = if staged {
+                &self.snap.status.staged
+            } else {
+                &self.snap.status.unstaged
+            };
+            if list.iter().any(|f| f.path == path) {
+                self.select_wd(staged, path);
+            } else {
+                self.selected_wd = None;
+                self.wd_diff = None;
+            }
+        }
+        self.prefill_message();
+        Ok(())
+    }
+
+    fn prefill_message(&mut self) {
+        if self.commit_msg.trim().is_empty()
+            && let Some(m) = &self.snap.pending_message
+        {
+            self.commit_msg = m.clone();
+        }
+    }
+
+    /// Preselects something useful so the diff area is not empty on opening.
+    fn select_default(&mut self) {
+        match self.view {
+            View::History => {
+                if let Some(id) = self.snap.commits.first().map(|c| c.id) {
+                    let _ = self.select_commit(id);
+                }
+            }
+            View::Status => {
+                let st = &self.snap.status;
+                let first = st
+                    .unstaged
+                    .first()
+                    .map(|f| (false, f.path.clone()))
+                    .or_else(|| st.staged.first().map(|f| (true, f.path.clone())));
+                if let Some((staged, path)) = first {
+                    self.select_wd(staged, path);
+                }
+            }
+        }
+    }
+
+    pub fn select_commit(&mut self, id: Oid) -> anyhow::Result<()> {
+        self.view = View::History;
+        if self.selected_commit == Some(id) {
+            return Ok(());
+        }
+        self.selected_commit = Some(id);
+        self.commit_files = self.repo.commit_changes(id)?;
+        self.selected_commit_file = (!self.commit_files.is_empty()).then_some(0);
+        Ok(())
+    }
+
+    pub fn select_wd(&mut self, staged: bool, path: String) {
+        self.wd_diff = self.repo.workdir_diff(&path, staged).ok();
+        self.selected_wd = Some((staged, path));
+    }
+
+    pub fn head_message(&self) -> Option<&str> {
+        let head = self.snap.head_oid?;
+        self.snap
+            .commits
+            .iter()
+            .find(|c| c.id == head)
+            .map(|c| c.message.as_str())
+    }
+
+    pub fn current_branch(&self) -> Option<&crate::git::BranchInfo> {
+        self.snap.local_branches.iter().find(|b| b.is_head)
+    }
+}
+
+pub struct UredoApp {
+    tabs: Vec<RepoTab>,
+    active: usize,
+    recent: Vec<PathBuf>,
+    worker: Worker,
+    dialog: Option<Dialog>,
+    /// Last message shown in the status bar: (success, text).
+    message: Option<(bool, String)>,
+    busy_label: String,
+    was_focused: bool,
+    title: String,
+}
+
+impl UredoApp {
+    pub fn new(cc: &eframe::CreationContext<'_>, cli_path: Option<PathBuf>) -> Self {
+        let persisted: Persisted = cc
+            .storage
+            .and_then(|s| eframe::get_value(s, STORAGE_KEY))
+            .unwrap_or_default();
+        let mut app = Self {
+            tabs: Vec::new(),
+            active: 0,
+            recent: persisted.recent,
+            worker: Worker::new(cc.egui_ctx.clone()),
+            dialog: None,
+            message: None,
+            busy_label: String::new(),
+            was_focused: true,
+            title: String::new(),
+        };
+        for path in &persisted.tabs {
+            if let Ok(tab) = RepoTab::open(path) {
+                app.tabs.push(tab);
+            }
+        }
+        app.active = persisted.active.min(app.tabs.len().saturating_sub(1));
+        if let Some(path) = cli_path {
+            app.open_repo(&path);
+        }
+        app
+    }
+
+    fn tab(&mut self) -> Option<&mut RepoTab> {
+        self.tabs.get_mut(self.active)
+    }
+
+    fn open_repo(&mut self, path: &Path) {
+        let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        match RepoTab::open(&path) {
+            Ok(tab) => {
+                let workdir = tab.repo.workdir().to_path_buf();
+                if let Some(i) = self.tabs.iter().position(|t| t.repo.workdir() == workdir) {
+                    self.active = i;
+                } else {
+                    self.tabs.push(tab);
+                    self.active = self.tabs.len() - 1;
+                }
+                self.recent.retain(|p| *p != workdir);
+                self.recent.insert(0, workdir);
+                self.recent.truncate(MAX_RECENT);
+            }
+            Err(e) => self.error("Impossible d'ouvrir le dépôt", format!("{e:#}")),
+        }
+    }
+
+    fn error(&mut self, title: &str, text: String) {
+        self.message = Some((false, title.to_owned()));
+        self.dialog = Some(Dialog::Error {
+            title: title.to_owned(),
+            text,
+        });
+    }
+
+    fn submit(&mut self, op: Op) {
+        let workdir = match &op {
+            Op::Clone { dest, .. } => dest.parent().map(Path::to_path_buf),
+            Op::Init(path) => Some(path.clone()),
+            _ => self
+                .tabs
+                .get(self.active)
+                .map(|t| t.repo.workdir().to_path_buf()),
+        };
+        if let Some(workdir) = workdir {
+            self.busy_label = op.label();
+            self.worker.submit(workdir, op);
+        }
+    }
+
+    fn handle_result(&mut self, res: OpResult) {
+        if let Some(tab) = self
+            .tabs
+            .iter_mut()
+            .find(|t| t.repo.workdir() == res.workdir)
+        {
+            if res.success && res.was_commit {
+                tab.commit_msg.clear();
+                tab.amend = false;
+            }
+            if let Err(e) = tab.refresh() {
+                self.message = Some((false, format!("Rafraîchissement impossible : {e:#}")));
+            }
+        }
+        if res.success {
+            let last = res.output.lines().last().unwrap_or("").trim();
+            let done = res.label.trim_end_matches('…');
+            self.message = Some((
+                true,
+                if last.is_empty() {
+                    format!("{done} : terminé")
+                } else {
+                    format!("{done} : {last}")
+                },
+            ));
+            if let Some(path) = res.open_after {
+                self.open_repo(&path);
+            }
+        } else {
+            let label = res.label.trim_end_matches('…').to_owned();
+            self.error(&format!("Échec : {label}"), res.output);
+        }
+    }
+
+    fn apply(&mut self, action: Action) {
+        match action {
+            Action::Git(op) => self.submit(op),
+            Action::Dialog(d) => self.dialog = Some(d),
+            Action::Refresh => {
+                if let Some(Err(e)) = self.tab().map(RepoTab::refresh) {
+                    self.error("Rafraîchissement impossible", format!("{e:#}"));
+                }
+            }
+            Action::SelectView(v) => {
+                if let Some(t) = self.tab() {
+                    t.view = v;
+                }
+            }
+            Action::SelectCommit(id) => {
+                if let Some(Err(e)) = self.tab().map(|t| t.select_commit(id)) {
+                    self.error("Lecture du commit impossible", format!("{e:#}"));
+                }
+            }
+            Action::SelectCommitFile(i) => {
+                if let Some(t) = self.tab() {
+                    t.selected_commit_file = Some(i);
+                }
+            }
+            Action::SelectWorkdirFile { staged, path } => {
+                if let Some(t) = self.tab() {
+                    t.select_wd(staged, path);
+                }
+            }
+            Action::OpenRepo(path) => self.open_repo(&path),
+            Action::PickRepo => {
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_title("Ouvrir un dépôt Git")
+                    .pick_folder()
+                {
+                    self.open_repo(&path);
+                }
+            }
+            Action::InitRepo => {
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_title("Dossier du nouveau dépôt")
+                    .pick_folder()
+                {
+                    self.submit(Op::Init(path));
+                }
+            }
+            Action::SwitchTab(i) => self.active = i.min(self.tabs.len().saturating_sub(1)),
+            Action::CloseTab(i) => {
+                if i < self.tabs.len() {
+                    self.tabs.remove(i);
+                    if self.active >= i && self.active > 0 {
+                        self.active -= 1;
+                    }
+                }
+            }
+        }
+    }
+
+    fn update_title(&mut self, ctx: &egui::Context) {
+        let title = match self.tabs.get(self.active) {
+            Some(t) => format!("{} — uredo", t.repo.name()),
+            None => "uredo".to_owned(),
+        };
+        if title != self.title {
+            ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
+    }
+
+    fn menu_and_tabs(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        egui::Panel::top("menu").show(ui, |ui| {
+            egui::MenuBar::new().ui(ui, |ui| {
+                ui.menu_button("Fichier", |ui| {
+                    if ui.button("Ouvrir un dépôt…").clicked() {
+                        actions.push(Action::PickRepo);
+                    }
+                    if ui.button("Cloner un dépôt…").clicked() {
+                        actions.push(Action::Dialog(Dialog::clone_repo()));
+                    }
+                    if ui.button("Créer un dépôt…").clicked() {
+                        actions.push(Action::InitRepo);
+                    }
+                    ui.menu_button("Récents", |ui| {
+                        if self.recent.is_empty() {
+                            ui.weak("Aucun dépôt récent");
+                        }
+                        for p in &self.recent {
+                            if ui.button(p.display().to_string()).clicked() {
+                                actions.push(Action::OpenRepo(p.clone()));
+                            }
+                        }
+                    });
+                    ui.separator();
+                    if ui.button("Quitter").clicked() {
+                        ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+                    }
+                });
+                ui.menu_button("Affichage", |ui| {
+                    egui::widgets::global_theme_preference_buttons(ui);
+                });
+                ui.separator();
+                // Repository tabs.
+                for (i, t) in self.tabs.iter().enumerate() {
+                    let selected = i == self.active;
+                    let mut text = RichText::new(t.repo.name());
+                    if selected {
+                        text = text.strong();
+                    }
+                    let r = ui
+                        .selectable_label(selected, text)
+                        .on_hover_text(t.repo.workdir().display().to_string());
+                    if r.clicked() {
+                        actions.push(Action::SwitchTab(i));
+                    }
+                    if r.middle_clicked() {
+                        actions.push(Action::CloseTab(i));
+                    }
+                    r.context_menu(|ui| {
+                        if ui.button("Fermer l'onglet").clicked() {
+                            actions.push(Action::CloseTab(i));
+                        }
+                    });
+                    if selected && ui.small_button("✖").on_hover_text("Fermer").clicked() {
+                        actions.push(Action::CloseTab(i));
+                    }
+                }
+                if ui.button("➕").on_hover_text("Ouvrir un dépôt").clicked() {
+                    actions.push(Action::PickRepo);
+                }
+            });
+        });
+    }
+
+    fn status_bar(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        egui::Panel::bottom("status").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                if let Some(tab) = self.tabs.get(self.active) {
+                    match &tab.snap.head {
+                        Some(b) => ui.label(format!("⎇ {b}")),
+                        None => ui.label("⎇ HEAD détachée"),
+                    };
+                    if let Some(b) = tab.current_branch()
+                        && let Some(up) = &b.upstream
+                    {
+                        ui.weak(format!("→ {up}  ↑{} ↓{}", b.ahead, b.behind));
+                    }
+                    if let Some(ongoing) = tab.snap.ongoing {
+                        ui.separator();
+                        ui.colored_label(ui.visuals().warn_fg_color, ongoing.label());
+                        if ongoing.command().is_some() {
+                            if ui.small_button("Abandonner").clicked() {
+                                actions.push(Action::Git(Op::Abort(ongoing)));
+                            }
+                            if ongoing != crate::git::Ongoing::Merge
+                                && ui.small_button("Continuer").clicked()
+                            {
+                                actions.push(Action::Git(Op::Continue(ongoing)));
+                            }
+                        }
+                    }
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if self.worker.is_busy() {
+                        ui.add(egui::Spinner::new());
+                        ui.label(&self.busy_label);
+                    } else if let Some((ok, msg)) = &self.message {
+                        let color = if *ok {
+                            ui.visuals().weak_text_color()
+                        } else {
+                            ui.visuals().error_fg_color
+                        };
+                        ui.add(egui::Label::new(RichText::new(msg).color(color)).truncate());
+                    }
+                });
+            });
+        });
+    }
+}
+
+impl eframe::App for UredoApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        for res in self.worker.poll() {
+            self.handle_result(res);
+        }
+
+        // Refresh when the window gets the focus back, like most Git GUIs.
+        let focused = ui.input(|i| i.focused);
+        if focused && !self.was_focused && !self.worker.is_busy() {
+            self.apply(Action::Refresh);
+        }
+        self.was_focused = focused;
+
+        let mut actions = Vec::new();
+        ui.input_mut(|i| {
+            if i.consume_key(egui::Modifiers::NONE, egui::Key::F5) {
+                actions.push(Action::Refresh);
+            }
+            if i.consume_key(egui::Modifiers::COMMAND, egui::Key::O) {
+                actions.push(Action::PickRepo);
+            }
+        });
+
+        self.update_title(ui.ctx());
+        self.menu_and_tabs(ui, &mut actions);
+        self.status_bar(ui, &mut actions);
+
+        let busy = self.worker.is_busy();
+        let recent = self.recent.clone();
+        match self.tabs.get_mut(self.active) {
+            Some(tab) => {
+                egui::Panel::top("toolbar").show(ui, |ui| {
+                    ui::toolbar::show(ui, tab, busy, &mut actions);
+                });
+                egui::Panel::left("sidebar")
+                    .resizable(true)
+                    .default_size(230.0)
+                    .show(ui, |ui| ui::sidebar::show(ui, tab, &mut actions));
+                egui::CentralPanel::default_margins().show(ui, |ui| match tab.view {
+                    View::Status => ui::status::show(ui, tab, &mut actions),
+                    View::History => ui::history::show(ui, tab, &mut actions),
+                });
+            }
+            None => {
+                egui::CentralPanel::default_margins()
+                    .show(ui, |ui| ui::welcome::show(ui, &recent, &mut actions));
+            }
+        }
+
+        if let Some(dialog) = &mut self.dialog
+            && !ui::dialogs::show(ui.ctx(), dialog, &mut actions)
+        {
+            self.dialog = None;
+        }
+
+        for a in actions {
+            self.apply(a);
+        }
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        let persisted = Persisted {
+            recent: self.recent.clone(),
+            tabs: self
+                .tabs
+                .iter()
+                .map(|t| t.repo.workdir().to_path_buf())
+                .collect(),
+            active: self.active,
+        };
+        eframe::set_value(storage, STORAGE_KEY, &persisted);
+    }
+}
