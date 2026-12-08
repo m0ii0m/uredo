@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use eframe::egui::{self, RichText, Ui};
+use rust_i18n::t;
 
 use crate::app::Action;
 use crate::ui::Dialog;
@@ -9,9 +10,9 @@ pub fn show(ui: &mut Ui, recent: &[PathBuf], actions: &mut Vec<Action>) {
     ui.vertical_centered(|ui| {
         ui.add_space(ui.available_height() * 0.15);
         ui.heading(RichText::new("uredo").size(40.0).strong());
-        ui.weak(format!("Version {}", env!("CARGO_PKG_VERSION")));
+        ui.weak(t!("common.version", version = env!("CARGO_PKG_VERSION")));
         ui.add_space(4.0);
-        ui.label("Un client Git graphique, libre et écrit en Rust.");
+        ui.label(t!("common.tagline"));
         ui.add_space(24.0);
         ui.horizontal(|ui| {
             // Center the three buttons.
@@ -19,19 +20,19 @@ pub fn show(ui: &mut Ui, recent: &[PathBuf], actions: &mut Vec<Action>) {
             ui.add_space(((ui.available_width() - w) / 2.0).max(0.0));
             let size = egui::vec2(170.0, 36.0);
             if ui
-                .add(egui::Button::new("📂 Ouvrir un dépôt…").min_size(size))
+                .add(egui::Button::new(format!("📂 {}", t!("common.open_repo"))).min_size(size))
                 .clicked()
             {
                 actions.push(Action::PickRepo);
             }
             if ui
-                .add(egui::Button::new("⬇ Cloner…").min_size(size))
+                .add(egui::Button::new(format!("⬇ {}", t!("welcome.clone"))).min_size(size))
                 .clicked()
             {
                 actions.push(Action::Dialog(Dialog::clone_repo()));
             }
             if ui
-                .add(egui::Button::new("✨ Créer un dépôt…").min_size(size))
+                .add(egui::Button::new(format!("✨ {}", t!("common.create_repo"))).min_size(size))
                 .clicked()
             {
                 actions.push(Action::InitRepo);
@@ -39,7 +40,7 @@ pub fn show(ui: &mut Ui, recent: &[PathBuf], actions: &mut Vec<Action>) {
         });
         if !recent.is_empty() {
             ui.add_space(32.0);
-            ui.strong("Dépôts récents");
+            ui.strong(t!("welcome.recent"));
             ui.add_space(8.0);
             for p in recent {
                 let name = p

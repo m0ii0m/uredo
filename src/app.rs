@@ -2,10 +2,12 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Align, Layout, RichText, ViewportCommand};
 use git2::Oid;
+use rust_i18n::t;
 use serde::{Deserialize, Serialize};
 
 use crate::git::{FileDiff, FileEntry, Op, OpResult, Repo, Snapshot, Worker};
 use crate::graph::{self, GraphRow};
+use crate::i18n::Language;
 use crate::ui::{self, Dialog};
 
 const STORAGE_KEY: &str = "uredo";
@@ -17,6 +19,8 @@ struct Persisted {
     recent: Vec<PathBuf>,
     tabs: Vec<PathBuf>,
     active: usize,
+    #[serde(default)]
+    language: Language,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +44,7 @@ pub enum Action {
     InitRepo,
     SwitchTab(usize),
     CloseTab(usize),
+    SetLanguage(Language),
 }
 
 /// An open repository and everything displayed about it.
@@ -182,6 +187,7 @@ pub struct UredoApp {
     tabs: Vec<RepoTab>,
     active: usize,
     recent: Vec<PathBuf>,
+    language: Language,
     worker: Worker,
     dialog: Option<Dialog>,
     /// Last message shown in the status bar: (success, text).
@@ -197,10 +203,12 @@ impl UredoApp {
             .storage
             .and_then(|s| eframe::get_value(s, STORAGE_KEY))
             .unwrap_or_default();
+        persisted.language.apply();
         let mut app = Self {
             tabs: Vec::new(),
             active: 0,
             recent: persisted.recent,
+            language: persisted.language,
             worker: Worker::new(cc.egui_ctx.clone()),
             dialog: None,
             message: None,
@@ -239,7 +247,7 @@ impl UredoApp {
                 self.recent.insert(0, workdir);
                 self.recent.truncate(MAX_RECENT);
             }
-            Err(e) => self.error("Impossible d'ouvrir le dépôt", format!("{e:#}")),
+            Err(e) => self.error(&t!("error.open_repo"), format!("{e:#}")),
         }
     }
 
@@ -277,7 +285,8 @@ impl UredoApp {
                 tab.amend = false;
             }
             if let Err(e) = tab.refresh() {
-                self.message = Some((false, format!("Rafraîchissement impossible : {e:#}")));
+                let error = format!("{e:#}");
+                self.message = Some((false, t!("error.refresh_with", error = error).into_owned()));
             }
         }
         if res.success {
@@ -286,9 +295,9 @@ impl UredoApp {
             self.message = Some((
                 true,
                 if last.is_empty() {
-                    format!("{done} : terminé")
+                    t!("statusbar.op_done", op = done).into_owned()
                 } else {
-                    format!("{done} : {last}")
+                    t!("statusbar.op_output", op = done, output = last).into_owned()
                 },
             ));
             if let Some(path) = res.open_after {
@@ -296,7 +305,7 @@ impl UredoApp {
             }
         } else {
             let label = res.label.trim_end_matches('…').to_owned();
-            self.error(&format!("Échec : {label}"), res.output);
+            self.error(&t!("error.op_failed", op = label), res.output);
         }
     }
 
@@ -306,7 +315,7 @@ impl UredoApp {
             Action::Dialog(d) => self.dialog = Some(d),
             Action::Refresh => {
                 if let Some(Err(e)) = self.tab().map(RepoTab::refresh) {
-                    self.error("Rafraîchissement impossible", format!("{e:#}"));
+                    self.error(&t!("error.refresh"), format!("{e:#}"));
                 }
             }
             Action::SelectView(v) => {
@@ -316,7 +325,7 @@ impl UredoApp {
             }
             Action::SelectCommit(id) => {
                 if let Some(Err(e)) = self.tab().map(|t| t.select_commit(id)) {
-                    self.error("Lecture du commit impossible", format!("{e:#}"));
+                    self.error(&t!("error.read_commit"), format!("{e:#}"));
                 }
             }
             Action::SelectCommitFile(i) => {
@@ -332,7 +341,7 @@ impl UredoApp {
             Action::OpenRepo(path) => self.open_repo(&path),
             Action::PickRepo => {
                 if let Some(path) = rfd::FileDialog::new()
-                    .set_title("Ouvrir un dépôt Git")
+                    .set_title(t!("picker.open_repo"))
                     .pick_folder()
                 {
                     self.open_repo(&path);
@@ -340,7 +349,7 @@ impl UredoApp {
             }
             Action::InitRepo => {
                 if let Some(path) = rfd::FileDialog::new()
-                    .set_title("Dossier du nouveau dépôt")
+                    .set_title(t!("picker.new_repo"))
                     .pick_folder()
                 {
                     self.submit(Op::Init(path));
@@ -354,6 +363,10 @@ impl UredoApp {
                         self.active -= 1;
                     }
                 }
+            }
+            Action::SetLanguage(language) => {
+                language.apply();
+                self.language = language;
             }
         }
     }
@@ -372,19 +385,19 @@ impl UredoApp {
     fn menu_and_tabs(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         egui::Panel::top("menu").show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
-                ui.menu_button("Fichier", |ui| {
-                    if ui.button("Ouvrir un dépôt…").clicked() {
+                ui.menu_button(t!("menu.file"), |ui| {
+                    if ui.button(t!("common.open_repo")).clicked() {
                         actions.push(Action::PickRepo);
                     }
-                    if ui.button("Cloner un dépôt…").clicked() {
+                    if ui.button(t!("common.clone_repo")).clicked() {
                         actions.push(Action::Dialog(Dialog::clone_repo()));
                     }
-                    if ui.button("Créer un dépôt…").clicked() {
+                    if ui.button(t!("common.create_repo")).clicked() {
                         actions.push(Action::InitRepo);
                     }
-                    ui.menu_button("Récents", |ui| {
+                    ui.menu_button(t!("menu.recent"), |ui| {
                         if self.recent.is_empty() {
-                            ui.weak("Aucun dépôt récent");
+                            ui.weak(t!("menu.no_recent"));
                         }
                         for p in &self.recent {
                             if ui.button(p.display().to_string()).clicked() {
@@ -393,15 +406,26 @@ impl UredoApp {
                         }
                     });
                     ui.separator();
-                    if ui.button("Quitter").clicked() {
+                    if ui.button(t!("menu.quit")).clicked() {
                         ui.ctx().send_viewport_cmd(ViewportCommand::Close);
                     }
                 });
-                ui.menu_button("Affichage", |ui| {
+                ui.menu_button(t!("menu.view"), |ui| {
                     egui::widgets::global_theme_preference_buttons(ui);
+                    ui.separator();
+                    ui.menu_button(t!("menu.language"), |ui| {
+                        for language in Language::ALL {
+                            if ui
+                                .radio(self.language == language, language.name())
+                                .clicked()
+                            {
+                                actions.push(Action::SetLanguage(language));
+                            }
+                        }
+                    });
                 });
-                ui.menu_button("Aide", |ui| {
-                    if ui.button("À propos de uredo").clicked() {
+                ui.menu_button(t!("menu.help"), |ui| {
+                    if ui.button(t!("menu.about")).clicked() {
                         actions.push(Action::Dialog(Dialog::About));
                     }
                 });
@@ -423,15 +447,24 @@ impl UredoApp {
                         actions.push(Action::CloseTab(i));
                     }
                     r.context_menu(|ui| {
-                        if ui.button("Fermer l'onglet").clicked() {
+                        if ui.button(t!("menu.close_tab")).clicked() {
                             actions.push(Action::CloseTab(i));
                         }
                     });
-                    if selected && ui.small_button("✖").on_hover_text("Fermer").clicked() {
+                    if selected
+                        && ui
+                            .small_button("✖")
+                            .on_hover_text(t!("menu.close"))
+                            .clicked()
+                    {
                         actions.push(Action::CloseTab(i));
                     }
                 }
-                if ui.button("➕").on_hover_text("Ouvrir un dépôt").clicked() {
+                if ui
+                    .button("➕")
+                    .on_hover_text(t!("menu.open_repo"))
+                    .clicked()
+                {
                     actions.push(Action::PickRepo);
                 }
             });
@@ -444,7 +477,7 @@ impl UredoApp {
                 if let Some(tab) = self.tabs.get(self.active) {
                     match &tab.snap.head {
                         Some(b) => ui.label(format!("⎇ {b}")),
-                        None => ui.label("⎇ HEAD détachée"),
+                        None => ui.label(format!("⎇ {}", t!("statusbar.detached_head"))),
                     };
                     if let Some(b) = tab.current_branch()
                         && let Some(up) = &b.upstream
@@ -455,11 +488,11 @@ impl UredoApp {
                         ui.separator();
                         ui.colored_label(ui.visuals().warn_fg_color, ongoing.label());
                         if ongoing.command().is_some() {
-                            if ui.small_button("Abandonner").clicked() {
+                            if ui.small_button(t!("statusbar.abort")).clicked() {
                                 actions.push(Action::Git(Op::Abort(ongoing)));
                             }
                             if ongoing != crate::git::Ongoing::Merge
-                                && ui.small_button("Continuer").clicked()
+                                && ui.small_button(t!("statusbar.continue")).clicked()
                             {
                                 actions.push(Action::Git(Op::Continue(ongoing)));
                             }
@@ -553,6 +586,7 @@ impl eframe::App for UredoApp {
                 .map(|t| t.repo.workdir().to_path_buf())
                 .collect(),
             active: self.active,
+            language: self.language,
         };
         eframe::set_value(storage, STORAGE_KEY, &persisted);
     }

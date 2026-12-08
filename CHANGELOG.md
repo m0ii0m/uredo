@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- English user interface, now the default; French is used when the system language is French
+- **View > Language** menu to pick the interface language, remembered between sessions
+
+### Changed
+
+- Commit dates are formatted according to the interface language (`YYYY-MM-DD` in English)
+
 ## [0.1.1] - 2026-12-08
 
 ### Changed

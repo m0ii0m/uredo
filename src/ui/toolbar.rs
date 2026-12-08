@@ -1,4 +1,5 @@
 use eframe::egui::{self, Align, Button, Layout, RichText, Ui};
+use rust_i18n::t;
 
 use crate::app::{Action, RepoTab, View};
 use crate::git::Op;
@@ -24,16 +25,23 @@ pub fn show(ui: &mut Ui, tab: &RepoTab, busy: bool, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
         ui.add_space(4.0);
         let n = tab.snap.status.staged.len() + tab.snap.status.unstaged.len();
-        if big(ui, "✔", &format!("Commit{}", badge(n)), true).clicked() {
+        if big(
+            ui,
+            "✔",
+            &format!("{}{}", t!("common.commit"), badge(n)),
+            true,
+        )
+        .clicked()
+        {
             actions.push(Action::SelectView(View::Status));
         }
         if big(
             ui,
             "⬇",
-            &format!("Pull{}", badge(behind)),
+            &format!("{}{}", t!("common.pull"), badge(behind)),
             has_remote && !busy,
         )
-        .on_hover_text("Récupérer et intégrer les modifications distantes")
+        .on_hover_text(t!("toolbar.pull_hint"))
         .clicked()
         {
             actions.push(Action::Git(Op::Pull));
@@ -41,10 +49,10 @@ pub fn show(ui: &mut Ui, tab: &RepoTab, busy: bool, actions: &mut Vec<Action>) {
         let push = big(
             ui,
             "⬆",
-            &format!("Push{}", badge(ahead)),
+            &format!("{}{}", t!("common.push"), badge(ahead)),
             has_remote && !busy && branch.is_some(),
         )
-        .on_hover_text("Envoyer la branche courante");
+        .on_hover_text(t!("toolbar.push_hint"));
         if push.clicked() {
             let set_upstream = branch.is_some_and(|b| b.upstream.is_none());
             actions.push(Action::Git(Op::Push {
@@ -53,11 +61,10 @@ pub fn show(ui: &mut Ui, tab: &RepoTab, busy: bool, actions: &mut Vec<Action>) {
             }));
         }
         push.context_menu(|ui| {
-            if ui.button("Push forcé (--force-with-lease)…").clicked() {
+            if ui.button(t!("toolbar.force_push")).clicked() {
                 actions.push(Action::Dialog(Dialog::confirm(
-                    "Push forcé",
-                    "Réécrire la branche distante avec la branche locale ?\n\
-                     Les commits distants absents en local seront perdus.",
+                    &t!("confirm.force_push_title"),
+                    &t!("confirm.force_push_text"),
                     Op::Push {
                         set_upstream: false,
                         force: true,
@@ -65,17 +72,17 @@ pub fn show(ui: &mut Ui, tab: &RepoTab, busy: bool, actions: &mut Vec<Action>) {
                 )));
             }
         });
-        if big(ui, "⟲", "Fetch", has_remote && !busy)
-            .on_hover_text("Récupérer toutes les branches distantes")
+        if big(ui, "⟲", &t!("common.fetch"), has_remote && !busy)
+            .on_hover_text(t!("toolbar.fetch_hint"))
             .clicked()
         {
             actions.push(Action::Git(Op::Fetch));
         }
         ui.separator();
-        if big(ui, "⎇", "Branche", true).clicked() {
+        if big(ui, "⎇", &t!("toolbar.branch"), true).clicked() {
             actions.push(Action::Dialog(Dialog::create_branch(None)));
         }
-        if big(ui, "📥", "Remiser", !tab.snap.status.is_clean()).clicked() {
+        if big(ui, "📥", &t!("common.stash"), !tab.snap.status.is_clean()).clicked() {
             actions.push(Action::Dialog(Dialog::Stash {
                 message: String::new(),
                 include_untracked: true,
@@ -84,7 +91,7 @@ pub fn show(ui: &mut Ui, tab: &RepoTab, busy: bool, actions: &mut Vec<Action>) {
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.add_space(4.0);
-            if big(ui, "⟳", "Rafraîchir", true)
+            if big(ui, "⟳", &t!("toolbar.refresh"), true)
                 .on_hover_text("F5")
                 .clicked()
             {

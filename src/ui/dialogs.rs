@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use eframe::egui::{self, Align, Key, Layout, RichText, Ui};
+use rust_i18n::t;
 
 use crate::app::Action;
 use crate::git::Op;
@@ -112,7 +113,7 @@ fn buttons(ui: &mut Ui, ok_label: &str, ok_enabled: bool, enter_submits: bool) -
         {
             choice = Choice::Ok;
         }
-        if ui.button("Annuler").clicked() {
+        if ui.button(t!("common.cancel")).clicked() {
             choice = Choice::Cancel;
         }
     });
@@ -133,21 +134,21 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog, actions: &mut Vec<Action>)
         ui.set_width(420.0);
         let choice = match dialog {
             Dialog::CreateBranch { at, name, checkout } => {
-                ui.heading("Nouvelle branche");
+                ui.heading(t!("dialog.new_branch"));
                 ui.add_space(6.0);
                 if let Some(at) = at {
-                    ui.label(format!("À partir de : {}", &at[..at.len().min(40)]));
+                    ui.label(t!("dialog.from", start = &at[..at.len().min(40)]));
                 } else {
-                    ui.label("À partir du commit courant (HEAD)");
+                    ui.label(t!("dialog.from_head"));
                 }
                 ui.add(
                     egui::TextEdit::singleline(name)
-                        .hint_text("nom-de-la-branche")
+                        .hint_text(t!("dialog.branch_hint"))
                         .desired_width(f32::INFINITY),
                 )
                 .autofocus();
-                ui.checkbox(checkout, "Basculer sur la nouvelle branche");
-                let ok = buttons(ui, "Créer", valid_ref_name(name.trim()), true);
+                ui.checkbox(checkout, t!("dialog.switch_to_branch"));
+                let ok = buttons(ui, &t!("common.create"), valid_ref_name(name.trim()), true);
                 if ok == Choice::Ok {
                     actions.push(Action::Git(Op::CreateBranch {
                         name: name.trim().to_owned(),
@@ -158,11 +159,11 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog, actions: &mut Vec<Action>)
                 ok
             }
             Dialog::DeleteBranch { name, force } => {
-                ui.heading("Supprimer la branche");
+                ui.heading(t!("dialog.delete_branch"));
                 ui.add_space(6.0);
-                ui.label(format!("Supprimer la branche locale « {name} » ?"));
-                ui.checkbox(force, "Forcer (même si elle n'est pas fusionnée)");
-                let ok = buttons(ui, "Supprimer", true, false);
+                ui.label(t!("dialog.delete_branch_text", name = name));
+                ui.checkbox(force, t!("dialog.force_delete"));
+                let ok = buttons(ui, &t!("common.delete"), true, false);
                 if ok == Choice::Ok {
                     actions.push(Action::Git(Op::DeleteBranch {
                         name: name.clone(),
@@ -172,9 +173,9 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog, actions: &mut Vec<Action>)
                 ok
             }
             Dialog::CreateTag { at, name, message } => {
-                ui.heading("Nouveau tag");
+                ui.heading(t!("dialog.new_tag"));
                 ui.add_space(6.0);
-                ui.label(format!("Sur le commit {}", &at[..at.len().min(10)]));
+                ui.label(t!("dialog.tag_at", commit = &at[..at.len().min(10)]));
                 ui.add(
                     egui::TextEdit::singleline(name)
                         .hint_text("v1.0.0")
@@ -184,14 +185,14 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog, actions: &mut Vec<Action>)
                 let typing_message = ui
                     .add(
                         egui::TextEdit::multiline(message)
-                            .hint_text("Message (optionnel : crée un tag annoté)")
+                            .hint_text(t!("dialog.tag_message_hint"))
                             .desired_rows(3)
                             .desired_width(f32::INFINITY),
                     )
                     .has_focus();
                 let valid = !name.trim().is_empty()
                     && git2::Reference::is_valid_name(&format!("refs/tags/{}", name.trim()));
-                let ok = buttons(ui, "Créer", valid, !typing_message);
+                let ok = buttons(ui, &t!("common.create"), valid, !typing_message);
                 if ok == Choice::Ok {
                     let m = message.trim();
                     actions.push(Action::Git(Op::CreateTag {
@@ -206,16 +207,16 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog, actions: &mut Vec<Action>)
                 message,
                 include_untracked,
             } => {
-                ui.heading("Remiser les modifications");
+                ui.heading(t!("dialog.stash_title"));
                 ui.add_space(6.0);
                 ui.add(
                     egui::TextEdit::singleline(message)
-                        .hint_text("Description (optionnelle)")
+                        .hint_text(t!("dialog.stash_hint"))
                         .desired_width(f32::INFINITY),
                 )
                 .autofocus();
-                ui.checkbox(include_untracked, "Inclure les fichiers non suivis");
-                let ok = buttons(ui, "Remiser", true, true);
+                ui.checkbox(include_untracked, t!("dialog.include_untracked"));
+                let ok = buttons(ui, &t!("common.stash"), true, true);
                 if ok == Choice::Ok {
                     actions.push(Action::Git(Op::StashPush {
                         message: message.trim().to_owned(),
@@ -230,18 +231,18 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog, actions: &mut Vec<Action>)
                 name,
                 name_edited,
             } => {
-                ui.heading("Cloner un dépôt");
+                ui.heading(t!("dialog.clone_title"));
                 ui.add_space(6.0);
-                ui.label("URL source");
+                ui.label(t!("dialog.source_url"));
                 let r = ui.add(
                     egui::TextEdit::singleline(url)
-                        .hint_text("https://… ou git@…")
+                        .hint_text(t!("dialog.url_hint"))
                         .desired_width(f32::INFINITY),
                 );
                 if r.changed() && !*name_edited {
                     *name = repo_name_from_url(url);
                 }
-                ui.label("Dossier parent");
+                ui.label(t!("dialog.parent_folder"));
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(parent).desired_width(320.0));
                     if ui.button("…").clicked()
@@ -250,7 +251,7 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog, actions: &mut Vec<Action>)
                         *parent = p.display().to_string();
                     }
                 });
-                ui.label("Nom du dossier");
+                ui.label(t!("dialog.folder_name"));
                 if ui
                     .add(egui::TextEdit::singleline(name).desired_width(f32::INFINITY))
                     .changed()
@@ -260,9 +261,9 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog, actions: &mut Vec<Action>)
                 let dest = PathBuf::from(parent.trim()).join(name.trim());
                 let valid = !url.trim().is_empty() && !name.trim().is_empty() && !dest.exists();
                 if dest.exists() && !name.trim().is_empty() {
-                    ui.colored_label(ui.visuals().error_fg_color, "Ce dossier existe déjà.");
+                    ui.colored_label(ui.visuals().error_fg_color, t!("dialog.folder_exists"));
                 }
-                let ok = buttons(ui, "Cloner", valid, true);
+                let ok = buttons(ui, &t!("dialog.clone"), valid, true);
                 if ok == Choice::Ok {
                     actions.push(Action::Git(Op::Clone {
                         url: url.trim().to_owned(),
@@ -275,7 +276,7 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog, actions: &mut Vec<Action>)
                 ui.heading(title.as_str());
                 ui.add_space(6.0);
                 ui.label(text.as_str());
-                let ok = buttons(ui, "Confirmer", true, false);
+                let ok = buttons(ui, &t!("common.confirm"), true, false);
                 if ok == Choice::Ok {
                     actions.push(Action::Git(op.clone()));
                 }
@@ -284,16 +285,16 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog, actions: &mut Vec<Action>)
             Dialog::About => {
                 ui.vertical_centered(|ui| {
                     ui.heading(RichText::new("uredo").strong());
-                    ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+                    ui.label(t!("common.version", version = env!("CARGO_PKG_VERSION")));
                     ui.add_space(6.0);
-                    ui.label("Un client Git graphique, libre et écrit en Rust.");
-                    ui.label("Licence GPL-3.0-or-later");
+                    ui.label(t!("common.tagline"));
+                    ui.label(t!("dialog.license"));
                     ui.hyperlink(env!("CARGO_PKG_REPOSITORY"));
                 });
                 ui.add_space(8.0);
                 let mut c = Choice::None;
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button("Fermer").clicked() {
+                    if ui.button(t!("common.close")).clicked() {
                         c = Choice::Cancel;
                     }
                 });
@@ -316,10 +317,10 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog, actions: &mut Vec<Action>)
                 ui.add_space(8.0);
                 let mut c = Choice::None;
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button("Fermer").clicked() {
+                    if ui.button(t!("common.close")).clicked() {
                         c = Choice::Cancel;
                     }
-                    if ui.button("Copier").clicked() {
+                    if ui.button(t!("common.copy")).clicked() {
                         ui.ctx().copy_text(text.clone());
                     }
                 });

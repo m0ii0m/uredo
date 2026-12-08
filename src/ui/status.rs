@@ -1,4 +1,5 @@
 use eframe::egui::{self, Align, Key, Layout, Modifiers, RichText, Ui};
+use rust_i18n::t;
 
 use crate::app::{Action, RepoTab};
 use crate::git::{FileEntry, FileState, Op};
@@ -22,12 +23,12 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
 
             let staged = &tab.snap.status.staged;
             ui.horizontal(|ui| {
-                ui.strong(format!("Indexés ({})", staged.len()));
+                ui.strong(t!("workdir.staged", count = staged.len()));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui
                         .add_enabled(
                             !staged.is_empty(),
-                            egui::Button::new("Tout désindexer").small(),
+                            egui::Button::new(t!("workdir.unstage_all")).small(),
                         )
                         .clicked()
                     {
@@ -41,7 +42,7 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     if staged.is_empty() {
-                        ui.weak("Aucun fichier indexé");
+                        ui.weak(t!("workdir.no_staged"));
                     }
                     for f in staged {
                         file_row(ui, tab, f, true, actions);
@@ -51,12 +52,12 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
 
             let unstaged = &tab.snap.status.unstaged;
             ui.horizontal(|ui| {
-                ui.strong(format!("Non indexés ({})", unstaged.len()));
+                ui.strong(t!("workdir.unstaged", count = unstaged.len()));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui
                         .add_enabled(
                             !unstaged.is_empty(),
-                            egui::Button::new("Tout indexer").small(),
+                            egui::Button::new(t!("workdir.stage_all")).small(),
                         )
                         .clicked()
                     {
@@ -69,7 +70,7 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     if unstaged.is_empty() {
-                        ui.weak("Copie de travail propre");
+                        ui.weak(t!("workdir.clean"));
                     }
                     for f in unstaged {
                         file_row(ui, tab, f, false, actions);
@@ -79,7 +80,7 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
 
     let title = tab.selected_wd.as_ref().map(|(staged, path)| {
         if *staged {
-            format!("{path}  (indexé)")
+            t!("workdir.staged_file", path = path).into_owned()
         } else {
             path.clone()
         }
@@ -101,9 +102,9 @@ fn file_row(ui: &mut Ui, tab: &RepoTab, f: &FileEntry, staged: bool, actions: &m
     };
     ui.horizontal(|ui| {
         let (icon, hint) = if staged {
-            ("➖", "Désindexer")
+            ("➖", t!("workdir.unstage"))
         } else {
-            ("➕", "Indexer")
+            ("➕", t!("workdir.stage"))
         };
         if ui.small_button(icon).on_hover_text(hint).clicked() {
             actions.push(Action::Git(toggle()));
@@ -130,7 +131,11 @@ fn file_row(ui: &mut Ui, tab: &RepoTab, f: &FileEntry, staged: bool, actions: &m
         }
         r.context_menu(|ui| {
             if ui
-                .button(if staged { "Désindexer" } else { "Indexer" })
+                .button(if staged {
+                    t!("workdir.unstage")
+                } else {
+                    t!("workdir.stage")
+                })
                 .clicked()
             {
                 actions.push(Action::Git(toggle()));
@@ -138,28 +143,25 @@ fn file_row(ui: &mut Ui, tab: &RepoTab, f: &FileEntry, staged: bool, actions: &m
             if !staged {
                 ui.separator();
                 if f.state == FileState::Untracked {
-                    if ui.button("Supprimer le fichier…").clicked() {
+                    if ui.button(t!("workdir.delete_file")).clicked() {
                         actions.push(Action::Dialog(Dialog::confirm(
-                            "Supprimer le fichier",
-                            &format!("Supprimer définitivement « {} » ?", f.path),
+                            &t!("confirm.delete_file_title"),
+                            &t!("confirm.delete_forever", name = f.path),
                             Op::DeleteUntracked(vec![f.path.clone()]),
                         )));
                     }
                 } else if f.state != FileState::Conflicted
-                    && ui.button("Annuler les modifications…").clicked()
+                    && ui.button(t!("workdir.discard")).clicked()
                 {
                     actions.push(Action::Dialog(Dialog::confirm(
-                        "Annuler les modifications",
-                        &format!(
-                            "Les modifications non indexées de « {} » seront perdues.",
-                            f.path
-                        ),
+                        &t!("confirm.discard_title"),
+                        &t!("confirm.discard_text", path = f.path),
                         Op::Discard(vec![f.path.clone()]),
                     )));
                 }
             }
             ui.separator();
-            if ui.button("Copier le chemin").clicked() {
+            if ui.button(t!("common.copy_path")).clicked() {
                 ui.ctx().copy_text(f.path.clone());
             }
         });
@@ -183,7 +185,7 @@ fn commit_box(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
                     (ui.available_height() - 4.0).max(40.0),
                 ],
                 egui::TextEdit::multiline(&mut tab.commit_msg)
-                    .hint_text("Message de commit (Ctrl+Entrée pour valider)")
+                    .hint_text(t!("workdir.message_hint"))
                     .font(egui::TextStyle::Monospace),
             );
         });
@@ -192,7 +194,7 @@ fn commit_box(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
         ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter)) && can_commit;
     ui.horizontal(|ui| {
         let was_amend = tab.amend;
-        ui.checkbox(&mut tab.amend, "Modifier le dernier commit");
+        ui.checkbox(&mut tab.amend, t!("workdir.amend"));
         if tab.amend
             && !was_amend
             && tab.commit_msg.trim().is_empty()
@@ -201,10 +203,10 @@ fn commit_box(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
             tab.commit_msg = m.trim_end().to_owned();
         }
         if !tab.snap.remotes.is_empty() {
-            ui.checkbox(&mut tab.push_after, "Pousser immédiatement");
+            ui.checkbox(&mut tab.push_after, t!("workdir.push_now"));
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let btn = egui::Button::new(RichText::new("Valider").strong());
+            let btn = egui::Button::new(RichText::new(t!("workdir.commit")).strong());
             if ui.add_enabled(can_commit, btn).clicked() || submit_shortcut {
                 actions.push(Action::Git(Op::Commit {
                     message: tab.commit_msg.trim().to_owned() + "\n",

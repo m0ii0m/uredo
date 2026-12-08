@@ -6,7 +6,10 @@
 mod app;
 mod git;
 mod graph;
+mod i18n;
 mod ui;
+
+rust_i18n::i18n!("locales", fallback = "en");
 
 use std::path::PathBuf;
 

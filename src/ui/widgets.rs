@@ -64,7 +64,7 @@ pub fn state_badge(ui: &mut Ui, state: FileState) {
 pub fn format_time(secs: i64) -> String {
     use chrono::{Local, TimeZone};
     match Local.timestamp_opt(secs, 0) {
-        chrono::LocalResult::Single(t) => t.format("%d/%m/%Y %H:%M").to_string(),
+        chrono::LocalResult::Single(t) => t.format(&rust_i18n::t!("time.format")).to_string(),
         _ => String::new(),
     }
 }

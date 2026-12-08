@@ -6,6 +6,8 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
+use rust_i18n::t;
+
 use super::repo::Ongoing;
 
 /// A write operation requested by the UI.
@@ -97,32 +99,33 @@ impl Op {
     /// Human readable label, shown while the operation runs.
     pub fn label(&self) -> String {
         match self {
-            Op::Stage(_) | Op::StageAll => "Indexation…".into(),
-            Op::Unstage { .. } | Op::UnstageAll { .. } => "Désindexation…".into(),
-            Op::Discard(_) | Op::DeleteUntracked(_) => "Annulation des modifications…".into(),
-            Op::Commit { .. } => "Commit…".into(),
-            Op::Checkout(b) | Op::CheckoutRemote(b) => format!("Checkout de {b}…"),
-            Op::CheckoutCommit(c) => format!("Checkout de {}…", short(c)),
-            Op::CreateBranch { name, .. } => format!("Création de la branche {name}…"),
-            Op::DeleteBranch { name, .. } => format!("Suppression de la branche {name}…"),
-            Op::CreateTag { name, .. } => format!("Création du tag {name}…"),
-            Op::DeleteTag(name) => format!("Suppression du tag {name}…"),
-            Op::Merge(b) => format!("Fusion de {b}…"),
-            Op::Rebase(b) => format!("Rebase sur {b}…"),
-            Op::CherryPick(c) => format!("Cherry-pick de {}…", short(c)),
-            Op::Revert(c) => format!("Revert de {}…", short(c)),
-            Op::Reset { target, .. } => format!("Reset vers {}…", short(target)),
-            Op::StashPush { .. } => "Remisage…".into(),
-            Op::StashApply(_) | Op::StashPop(_) => "Application du remisage…".into(),
-            Op::StashDrop(_) => "Suppression du remisage…".into(),
-            Op::Fetch => "Fetch…".into(),
-            Op::Pull => "Pull…".into(),
-            Op::Push { .. } => "Push…".into(),
-            Op::Abort(_) => "Abandon de l'opération en cours…".into(),
-            Op::Continue(_) => "Poursuite de l'opération en cours…".into(),
-            Op::Clone { url, .. } => format!("Clonage de {url}…"),
-            Op::Init(p) => format!("Initialisation de {}…", p.display()),
+            Op::Stage(_) | Op::StageAll => t!("op.stage"),
+            Op::Unstage { .. } | Op::UnstageAll { .. } => t!("op.unstage"),
+            Op::Discard(_) | Op::DeleteUntracked(_) => t!("op.discard"),
+            Op::Commit { .. } => t!("op.commit"),
+            Op::Checkout(b) | Op::CheckoutRemote(b) => t!("op.checkout", name = b),
+            Op::CheckoutCommit(c) => t!("op.checkout", name = short(c)),
+            Op::CreateBranch { name, .. } => t!("op.create_branch", name = name),
+            Op::DeleteBranch { name, .. } => t!("op.delete_branch", name = name),
+            Op::CreateTag { name, .. } => t!("op.create_tag", name = name),
+            Op::DeleteTag(name) => t!("op.delete_tag", name = name),
+            Op::Merge(b) => t!("op.merge", name = b),
+            Op::Rebase(b) => t!("op.rebase", name = b),
+            Op::CherryPick(c) => t!("op.cherry_pick", name = short(c)),
+            Op::Revert(c) => t!("op.revert", name = short(c)),
+            Op::Reset { target, .. } => t!("op.reset", name = short(target)),
+            Op::StashPush { .. } => t!("op.stash"),
+            Op::StashApply(_) | Op::StashPop(_) => t!("op.stash_apply"),
+            Op::StashDrop(_) => t!("op.stash_drop"),
+            Op::Fetch => t!("op.fetch"),
+            Op::Pull => t!("op.pull"),
+            Op::Push { .. } => t!("op.push"),
+            Op::Abort(_) => t!("op.abort"),
+            Op::Continue(_) => t!("op.continue"),
+            Op::Clone { url, .. } => t!("op.clone", url = url),
+            Op::Init(p) => t!("op.init", path = p.display()),
         }
+        .into_owned()
     }
 
     /// The git invocations implementing this operation, run in sequence.
@@ -323,7 +326,8 @@ fn run(job: &Job) -> OpResult {
                 }
             }
             Err(e) => {
-                output.push_str(&format!("Impossible de lancer git : {e}\n"));
+                output.push_str(&t!("error.spawn_git", error = e));
+                output.push('\n');
                 success = false;
                 break;
             }

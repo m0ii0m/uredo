@@ -12,6 +12,7 @@ use git2::{
     BranchType, Delta, Diff, DiffFindOptions, DiffOptions, Oid, Repository, RepositoryState, Sort,
     Status, StatusOptions,
 };
+use rust_i18n::t;
 
 /// Maximum number of commits loaded in the history view.
 pub const LOG_LIMIT: usize = 5_000;
@@ -176,14 +177,15 @@ impl Ongoing {
         })
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Ongoing::Merge => "Fusion en cours",
-            Ongoing::Rebase => "Rebase en cours",
-            Ongoing::CherryPick => "Cherry-pick en cours",
-            Ongoing::Revert => "Revert en cours",
-            Ongoing::Other => "Opération en cours",
+            Ongoing::Merge => t!("ongoing.merge"),
+            Ongoing::Rebase => t!("ongoing.rebase"),
+            Ongoing::CherryPick => t!("ongoing.cherry_pick"),
+            Ongoing::Revert => t!("ongoing.revert"),
+            Ongoing::Other => t!("ongoing.other"),
         }
+        .into_owned()
     }
 
     /// The git sub-command able to `--abort` / `--continue` this operation.
@@ -218,10 +220,10 @@ pub struct Snapshot {
 impl Repo {
     pub fn open(path: &Path) -> Result<Self> {
         let inner = Repository::discover(path)
-            .with_context(|| format!("« {} » n'est pas un dépôt Git", path.display()))?;
+            .with_context(|| t!("error.not_a_repo", path = path.display()))?;
         let workdir = inner
             .workdir()
-            .context("les dépôts « bare » ne sont pas pris en charge")?
+            .with_context(|| t!("error.bare_repo"))?
             .to_path_buf();
         Ok(Self { inner, workdir })
     }

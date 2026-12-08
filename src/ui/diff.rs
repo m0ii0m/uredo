@@ -1,4 +1,5 @@
 use eframe::egui::{self, Align2, Color32, FontId, Rect, Sense, Ui, pos2, vec2};
+use rust_i18n::t;
 
 use crate::git::{FileDiff, LineKind};
 
@@ -11,15 +12,15 @@ pub fn show(ui: &mut Ui, title: Option<&str>, diff: Option<&FileDiff>) {
         ui.separator();
     }
     let Some(diff) = diff else {
-        centered_hint(ui, "Sélectionnez un fichier pour voir ses modifications");
+        centered_hint(ui, &t!("diff.select_file"));
         return;
     };
     if diff.binary {
-        centered_hint(ui, "Fichier binaire");
+        centered_hint(ui, &t!("diff.binary"));
         return;
     }
     if diff.lines.is_empty() {
-        centered_hint(ui, "Aucune modification de contenu");
+        centered_hint(ui, &t!("diff.no_changes"));
         return;
     }
 
@@ -81,7 +82,7 @@ pub fn show(ui: &mut Ui, title: Option<&str>, diff: Option<&FileDiff>) {
                     painter.text(
                         rect.left_center() + vec2(gutter, 0.0),
                         Align2::LEFT_CENTER,
-                        "… diff tronqué (trop volumineux)",
+                        t!("diff.truncated"),
                         font.clone(),
                         weak,
                     );

@@ -3,6 +3,7 @@ use eframe::egui::{
     epaint::CubicBezierShape, pos2, vec2,
 };
 use egui_extras::{Column, TableBuilder};
+use rust_i18n::t;
 
 use crate::app::{Action, RepoTab};
 use crate::git::{CommitInfo, Op, ResetMode};
@@ -54,7 +55,7 @@ fn keyboard_navigation(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>
 fn table(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
     let commits = &tab.snap.commits;
     if commits.is_empty() {
-        ui.centered_and_justified(|ui| ui.weak("Aucun commit pour l'instant"));
+        ui.centered_and_justified(|ui| ui.weak(t!("history.no_commits")));
         return;
     }
     let lanes = tab
@@ -90,7 +91,14 @@ fn table(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
     }
     builder
         .header(20.0, |mut h| {
-            for title in ["", "Description", "Date", "Auteur", "Commit"] {
+            let titles = [
+                String::new(),
+                t!("history.description").into_owned(),
+                t!("history.date").into_owned(),
+                t!("history.author").into_owned(),
+                t!("history.commit").into_owned(),
+            ];
+            for title in titles {
                 h.col(|ui| {
                     ui.strong(title);
                 });
@@ -185,13 +193,13 @@ fn paint_graph(ui: &mut Ui, row: &GraphRow, c: &CommitInfo, is_head: bool) {
 fn commit_menu(ui: &mut Ui, c: &CommitInfo, head: &str, actions: &mut Vec<Action>) {
     let id = c.id.to_string();
     let short = c.short_id();
-    if ui.button("Checkout de ce commit (HEAD détachée)").clicked() {
+    if ui.button(t!("history.checkout_detached")).clicked() {
         actions.push(Action::Git(Op::CheckoutCommit(id.clone())));
     }
-    if ui.button("Nouvelle branche ici…").clicked() {
+    if ui.button(t!("history.new_branch")).clicked() {
         actions.push(Action::Dialog(Dialog::create_branch(Some(id.clone()))));
     }
-    if ui.button("Nouveau tag ici…").clicked() {
+    if ui.button(t!("history.new_tag")).clicked() {
         actions.push(Action::Dialog(Dialog::CreateTag {
             at: id.clone(),
             name: String::new(),
@@ -199,33 +207,27 @@ fn commit_menu(ui: &mut Ui, c: &CommitInfo, head: &str, actions: &mut Vec<Action
         }));
     }
     ui.separator();
-    if ui.button(format!("Fusionner dans {head}")).clicked() {
+    if ui.button(t!("history.merge_into", head = head)).clicked() {
         actions.push(Action::Git(Op::Merge(id.clone())));
     }
-    if ui
-        .button(format!("Rebaser {head} sur ce commit…"))
-        .clicked()
-    {
+    if ui.button(t!("history.rebase_onto", head = head)).clicked() {
         actions.push(Action::Dialog(Dialog::confirm(
-            "Rebase",
-            &format!("Rejouer les commits de {head} au-dessus de {short} ?"),
+            &t!("confirm.rebase_title"),
+            &t!("confirm.rebase_text", current = head, target = short),
             Op::Rebase(id.clone()),
         )));
     }
-    if ui.button("Cherry-pick").clicked() {
+    if ui.button(t!("common.cherry_pick")).clicked() {
         actions.push(Action::Git(Op::CherryPick(id.clone())));
     }
-    if ui.button("Inverser ce commit (revert)").clicked() {
+    if ui.button(t!("history.revert")).clicked() {
         actions.push(Action::Git(Op::Revert(id.clone())));
     }
-    ui.menu_button(format!("Réinitialiser {head} ici"), |ui| {
+    ui.menu_button(t!("history.reset", head = head), |ui| {
         let entries = [
-            (ResetMode::Soft, "Soft — garder les modifications indexées"),
-            (
-                ResetMode::Mixed,
-                "Mixed — garder les modifications non indexées",
-            ),
-            (ResetMode::Hard, "Hard — tout abandonner…"),
+            (ResetMode::Soft, t!("history.reset_soft")),
+            (ResetMode::Mixed, t!("history.reset_mixed")),
+            (ResetMode::Hard, t!("history.reset_hard")),
         ];
         for (mode, label) in entries {
             if ui.button(label).clicked() {
@@ -235,11 +237,8 @@ fn commit_menu(ui: &mut Ui, c: &CommitInfo, head: &str, actions: &mut Vec<Action
                 };
                 actions.push(if mode == ResetMode::Hard {
                     Action::Dialog(Dialog::confirm(
-                        "Reset hard",
-                        &format!(
-                            "Déplacer {head} sur {short} et ABANDONNER toutes les modifications \
-                             locales non commitées ?"
-                        ),
+                        &t!("confirm.reset_hard_title"),
+                        &t!("confirm.reset_hard_text", head = head, commit = short),
                         op,
                     ))
                 } else {
@@ -249,10 +248,10 @@ fn commit_menu(ui: &mut Ui, c: &CommitInfo, head: &str, actions: &mut Vec<Action
         }
     });
     ui.separator();
-    if ui.button("Copier le SHA").clicked() {
+    if ui.button(t!("history.copy_sha")).clicked() {
         ui.ctx().copy_text(id.clone());
     }
-    if ui.button("Copier le message").clicked() {
+    if ui.button(t!("history.copy_message")).clicked() {
         ui.ctx().copy_text(c.message.clone());
     }
 }
@@ -278,19 +277,19 @@ fn details(ui: &mut Ui, tab: &RepoTab, actions: &mut Vec<Action>) {
                         .num_columns(2)
                         .spacing([8.0, 2.0])
                         .show(ui, |ui| {
-                            ui.weak("Commit");
+                            ui.weak(t!("history.commit"));
                             ui.add(egui::Label::new(
                                 RichText::new(c.id.to_string()).monospace(),
                             ));
                             ui.end_row();
-                            ui.weak("Auteur");
+                            ui.weak(t!("history.author"));
                             ui.label(format!("{} <{}>", c.author, c.email));
                             ui.end_row();
-                            ui.weak("Date");
+                            ui.weak(t!("history.date"));
                             ui.label(widgets::format_time(c.time));
                             ui.end_row();
                             if !c.parents.is_empty() {
-                                ui.weak("Parents");
+                                ui.weak(t!("history.parents"));
                                 ui.horizontal(|ui| {
                                     for p in &c.parents {
                                         if ui
@@ -330,7 +329,7 @@ fn details(ui: &mut Ui, tab: &RepoTab, actions: &mut Vec<Action>) {
                                 actions.push(Action::SelectCommitFile(i));
                             }
                             r.context_menu(|ui| {
-                                if ui.button("Copier le chemin").clicked() {
+                                if ui.button(t!("common.copy_path")).clicked() {
                                     ui.ctx().copy_text(f.path.clone());
                                 }
                             });

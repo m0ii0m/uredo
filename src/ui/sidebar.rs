@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use eframe::egui::{self, RichText, Ui};
+use rust_i18n::t;
 
 use crate::app::{Action, RepoTab, View};
 use crate::git::{BranchInfo, Op};
@@ -10,12 +11,12 @@ pub fn show(ui: &mut Ui, tab: &RepoTab, actions: &mut Vec<Action>) {
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            section_title(ui, "ESPACE DE TRAVAIL");
+            section_title(ui, &t!("sidebar.workspace"));
             let n = tab.snap.status.staged.len() + tab.snap.status.unstaged.len();
             let label = if n > 0 {
-                format!("✏ Fichiers modifiés ({n})")
+                format!("✏ {} ({n})", t!("sidebar.file_status"))
             } else {
-                "✏ Fichiers modifiés".to_owned()
+                format!("✏ {}", t!("sidebar.file_status"))
             };
             if ui
                 .selectable_label(tab.view == View::Status, label)
@@ -24,14 +25,17 @@ pub fn show(ui: &mut Ui, tab: &RepoTab, actions: &mut Vec<Action>) {
                 actions.push(Action::SelectView(View::Status));
             }
             if ui
-                .selectable_label(tab.view == View::History, "🕘 Historique")
+                .selectable_label(
+                    tab.view == View::History,
+                    format!("🕘 {}", t!("sidebar.history")),
+                )
                 .clicked()
             {
                 actions.push(Action::SelectView(View::History));
             }
             ui.add_space(8.0);
 
-            egui::CollapsingHeader::new(RichText::new("BRANCHES").small().strong())
+            egui::CollapsingHeader::new(RichText::new(t!("sidebar.branches")).small().strong())
                 .default_open(true)
                 .show(ui, |ui| {
                     for b in &tab.snap.local_branches {
@@ -39,11 +43,11 @@ pub fn show(ui: &mut Ui, tab: &RepoTab, actions: &mut Vec<Action>) {
                     }
                 });
 
-            egui::CollapsingHeader::new(RichText::new("DISTANTS").small().strong())
+            egui::CollapsingHeader::new(RichText::new(t!("sidebar.remotes")).small().strong())
                 .default_open(true)
                 .show(ui, |ui| remotes(ui, tab, actions));
 
-            egui::CollapsingHeader::new(RichText::new("TAGS").small().strong())
+            egui::CollapsingHeader::new(RichText::new(t!("sidebar.tags")).small().strong())
                 .default_open(false)
                 .show(ui, |ui| {
                     for (name, id) in &tab.snap.tags {
@@ -55,13 +59,13 @@ pub fn show(ui: &mut Ui, tab: &RepoTab, actions: &mut Vec<Action>) {
                             actions.push(Action::SelectCommit(*id));
                         }
                         r.context_menu(|ui| {
-                            if ui.button("Checkout").clicked() {
+                            if ui.button(t!("common.checkout")).clicked() {
                                 actions.push(Action::Git(Op::CheckoutCommit(name.clone())));
                             }
-                            if ui.button("Supprimer le tag…").clicked() {
+                            if ui.button(t!("sidebar.delete_tag")).clicked() {
                                 actions.push(Action::Dialog(Dialog::confirm(
-                                    "Supprimer le tag",
-                                    &format!("Supprimer le tag local « {name} » ?"),
+                                    &t!("confirm.delete_tag_title"),
+                                    &t!("confirm.delete_tag_text", name = name),
                                     Op::DeleteTag(name.clone()),
                                 )));
                             }
@@ -69,25 +73,25 @@ pub fn show(ui: &mut Ui, tab: &RepoTab, actions: &mut Vec<Action>) {
                     }
                 });
 
-            egui::CollapsingHeader::new(RichText::new("REMISES").small().strong())
+            egui::CollapsingHeader::new(RichText::new(t!("sidebar.stashes")).small().strong())
                 .default_open(true)
                 .show(ui, |ui| {
                     if tab.snap.stashes.is_empty() {
-                        ui.weak("Aucune remise");
+                        ui.weak(t!("sidebar.no_stashes"));
                     }
                     for s in &tab.snap.stashes {
                         let r = ui.selectable_label(false, format!("📥 {}", s.message));
                         r.context_menu(|ui| {
-                            if ui.button("Appliquer").clicked() {
+                            if ui.button(t!("sidebar.apply")).clicked() {
                                 actions.push(Action::Git(Op::StashApply(s.index)));
                             }
-                            if ui.button("Appliquer et supprimer (pop)").clicked() {
+                            if ui.button(t!("sidebar.pop")).clicked() {
                                 actions.push(Action::Git(Op::StashPop(s.index)));
                             }
-                            if ui.button("Supprimer…").clicked() {
+                            if ui.button(t!("common.delete_ellipsis")).clicked() {
                                 actions.push(Action::Dialog(Dialog::confirm(
-                                    "Supprimer la remise",
-                                    &format!("Supprimer définitivement « {} » ?", s.message),
+                                    &t!("confirm.drop_stash_title"),
+                                    &t!("confirm.delete_forever", name = s.message),
                                     Op::StashDrop(s.index),
                                 )));
                             }
@@ -116,7 +120,7 @@ fn local_branch(ui: &mut Ui, tab: &RepoTab, b: &BranchInfo, actions: &mut Vec<Ac
     let selected = b.target.is_some() && tab.selected_commit == b.target;
     let mut r = ui.selectable_label(selected, rich);
     if let Some(up) = &b.upstream {
-        r = r.on_hover_text(format!("Suit {up}"));
+        r = r.on_hover_text(t!("sidebar.tracks", upstream = up));
     }
     if r.double_clicked() && !b.is_head {
         actions.push(Action::Git(Op::Checkout(b.name.clone())));
@@ -128,30 +132,34 @@ fn local_branch(ui: &mut Ui, tab: &RepoTab, b: &BranchInfo, actions: &mut Vec<Ac
     let current = tab.snap.head.clone().unwrap_or_else(|| "HEAD".into());
     r.context_menu(|ui| {
         if !b.is_head {
-            if ui.button("Checkout").clicked() {
+            if ui.button(t!("common.checkout")).clicked() {
                 actions.push(Action::Git(Op::Checkout(b.name.clone())));
             }
             if ui
-                .button(format!("Fusionner {} dans {current}", b.name))
+                .button(t!("sidebar.merge_into", branch = b.name, current = current))
                 .clicked()
             {
                 actions.push(Action::Git(Op::Merge(b.name.clone())));
             }
             if ui
-                .button(format!("Rebaser {current} sur {}…", b.name))
+                .button(t!(
+                    "sidebar.rebase_onto",
+                    current = current,
+                    branch = b.name
+                ))
                 .clicked()
             {
                 actions.push(Action::Dialog(Dialog::confirm(
-                    "Rebase",
-                    &format!("Rejouer les commits de {current} au-dessus de {} ?", b.name),
+                    &t!("confirm.rebase_title"),
+                    &t!("confirm.rebase_text", current = current, target = b.name),
                     Op::Rebase(b.name.clone()),
                 )));
             }
         } else if b.upstream.is_some() || !tab.snap.remotes.is_empty() {
-            if ui.button("Pull").clicked() {
+            if ui.button(t!("common.pull")).clicked() {
                 actions.push(Action::Git(Op::Pull));
             }
-            if ui.button("Push").clicked() {
+            if ui.button(t!("common.push")).clicked() {
                 actions.push(Action::Git(Op::Push {
                     set_upstream: b.upstream.is_none(),
                     force: false,
@@ -159,15 +167,15 @@ fn local_branch(ui: &mut Ui, tab: &RepoTab, b: &BranchInfo, actions: &mut Vec<Ac
             }
         }
         ui.separator();
-        if ui.button("Nouvelle branche à partir d'ici…").clicked() {
+        if ui.button(t!("sidebar.new_branch_here")).clicked() {
             actions.push(Action::Dialog(Dialog::create_branch(Some(b.name.clone()))));
         }
-        if ui.button("Copier le nom").clicked() {
+        if ui.button(t!("common.copy_name")).clicked() {
             ui.ctx().copy_text(b.name.clone());
         }
         if !b.is_head {
             ui.separator();
-            if ui.button("Supprimer…").clicked() {
+            if ui.button(t!("common.delete_ellipsis")).clicked() {
                 actions.push(Action::Dialog(Dialog::DeleteBranch {
                     name: b.name.clone(),
                     force: false,
@@ -179,7 +187,7 @@ fn local_branch(ui: &mut Ui, tab: &RepoTab, b: &BranchInfo, actions: &mut Vec<Ac
 
 fn remotes(ui: &mut Ui, tab: &RepoTab, actions: &mut Vec<Action>) {
     if tab.snap.remotes.is_empty() {
-        ui.weak("Aucun dépôt distant");
+        ui.weak(t!("sidebar.no_remotes"));
         return;
     }
     let mut by_remote: BTreeMap<&str, Vec<&BranchInfo>> = BTreeMap::new();
@@ -216,13 +224,13 @@ fn remotes(ui: &mut Ui, tab: &RepoTab, actions: &mut Vec<Action>) {
                         actions.push(Action::SelectCommit(t));
                     }
                     r.context_menu(|ui| {
-                        if ui.button("Checkout").clicked() {
+                        if ui.button(t!("common.checkout")).clicked() {
                             actions.push(Action::Git(checkout.clone()));
                         }
-                        if ui.button("Fusionner dans la branche courante").clicked() {
+                        if ui.button(t!("sidebar.merge_into_current")).clicked() {
                             actions.push(Action::Git(Op::Merge(b.name.clone())));
                         }
-                        if ui.button("Copier le nom").clicked() {
+                        if ui.button(t!("common.copy_name")).clicked() {
                             ui.ctx().copy_text(b.name.clone());
                         }
                     });

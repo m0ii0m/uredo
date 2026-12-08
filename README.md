@@ -15,8 +15,7 @@ Licensed under GPL-3.0-or-later.
 - Conflicted merge / rebase / cherry-pick: abort or continue from the status bar
 - Clone or create a repository, several repositories in tabs, recent repositories
 - Automatic refresh when the window regains focus, `F5`, `Ctrl+O`
-
-The user interface is currently in French.
+- English and French interface: follows the system language, or pick one in **View > Language**
 
 ## Architecture
 
@@ -27,6 +26,7 @@ The user interface is currently in French.
 | `src/graph.rs` | Computes the lanes of the commit graph (unit tested) |
 | `src/app.rs` | Application state, tabs, actions, persistence |
 | `src/ui/` | **egui** views: toolbar, sidebar, history, working copy, diff, dialogs |
+| `src/i18n.rs`, `locales/` | Interface language; one YAML file of translations per language (`rust-i18n`) |
 
 Every change to a repository goes through `git` itself, so hooks, GPG/SSH signing, Git LFS,
 credential helpers and your `~/.gitconfig` behave exactly as they do on the command line.
