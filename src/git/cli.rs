@@ -3,6 +3,7 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
@@ -76,6 +77,8 @@ pub enum Op {
         dest: PathBuf,
     },
     Init(PathBuf),
+    /// Contacts the default remote, to check the SSH settings.
+    TestConnection,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,6 +127,7 @@ impl Op {
             Op::Continue(_) => t!("op.continue"),
             Op::Clone { url, .. } => t!("op.clone", url = url),
             Op::Init(p) => t!("op.init", path = p.display()),
+            Op::TestConnection => t!("op.test_connection"),
         }
         .into_owned()
     }
@@ -240,6 +244,7 @@ impl Op {
                 dest.to_string_lossy().into_owned(),
             ]),
             Op::Init(path) => one(vec!["init".into(), path.to_string_lossy().into_owned()]),
+            Op::TestConnection => one(c(&["ls-remote", "--heads"])),
         }
     }
 }
@@ -260,11 +265,15 @@ pub struct OpResult {
     pub output: String,
     /// Lets the UI clear the commit message only once the commit succeeded.
     pub was_commit: bool,
+    /// Result of `Op::TestConnection`, shown in the settings dialog.
+    pub was_test: bool,
 }
 
 struct Job {
     workdir: PathBuf,
     op: Op,
+    /// Private key forced with `GIT_SSH_COMMAND`.
+    ssh_key: Option<PathBuf>,
 }
 
 /// Background thread executing git operations one after the other.
@@ -272,6 +281,7 @@ pub struct Worker {
     jobs: Sender<Job>,
     results: Receiver<OpResult>,
     pending: usize,
+    ssh_key: Option<PathBuf>,
 }
 
 impl Worker {
@@ -294,12 +304,22 @@ impl Worker {
             jobs: jobs_tx,
             results: res_rx,
             pending: 0,
+            ssh_key: None,
         }
+    }
+
+    /// Private key used by the next operations (`None`: ssh's own choice).
+    pub fn set_ssh_key(&mut self, key: Option<PathBuf>) {
+        self.ssh_key = key;
     }
 
     pub fn submit(&mut self, workdir: PathBuf, op: Op) {
         self.pending += 1;
-        let _ = self.jobs.send(Job { workdir, op });
+        let _ = self.jobs.send(Job {
+            workdir,
+            op,
+            ssh_key: self.ssh_key.clone(),
+        });
     }
 
     pub fn is_busy(&self) -> bool {
@@ -317,7 +337,12 @@ fn run(job: &Job) -> OpResult {
     let mut output = String::new();
     let mut success = true;
     for (args, stdin) in job.op.commands() {
-        match run_git(&job.workdir, &args, stdin.as_deref()) {
+        match run_git(
+            &job.workdir,
+            &args,
+            stdin.as_deref(),
+            job.ssh_key.as_deref(),
+        ) {
             Ok((ok, out)) => {
                 output.push_str(&out);
                 if !ok {
@@ -343,6 +368,7 @@ fn run(job: &Job) -> OpResult {
         success,
         output: output.trim().to_owned(),
         was_commit: matches!(job.op, Op::Commit { .. }),
+        was_test: matches!(job.op, Op::TestConnection),
     }
 }
 
@@ -350,11 +376,31 @@ fn run_git(
     workdir: &Path,
     args: &[String],
     stdin: Option<&str>,
+    ssh_key: Option<&Path>,
 ) -> std::io::Result<(bool, String)> {
-    let mut child = Command::new("git")
+    static RUNS: AtomicUsize = AtomicUsize::new(0);
+    let state_dir = std::env::temp_dir().join(format!(
+        "uredo-askpass-{}-{}",
+        std::process::id(),
+        RUNS.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut cmd = Command::new("git");
+    crate::ssh::configure(&mut cmd, ssh_key, &state_dir);
+    let result = spawn_git(cmd, workdir, args, stdin);
+    let _ = std::fs::remove_dir_all(&state_dir);
+    result
+}
+
+fn spawn_git(
+    mut cmd: Command,
+    workdir: &Path,
+    args: &[String],
+    stdin: Option<&str>,
+) -> std::io::Result<(bool, String)> {
+    let mut child = cmd
         .args(args)
         .current_dir(workdir)
-        // Never block on an interactive prompt: there is no terminal.
+        // Never block on a terminal prompt: questions go to askpass.
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_EDITOR", "true")
         .stdin(if stdin.is_some() {
@@ -385,6 +431,7 @@ mod tests {
         let res = run(&Job {
             workdir: dir.to_path_buf(),
             op,
+            ssh_key: None,
         });
         assert!(res.success, "{}: {}", res.label, res.output);
     }
@@ -397,7 +444,7 @@ mod tests {
         exec(&dir, Op::Init(dir.clone()));
         for (k, v) in [("user.name", "Test"), ("user.email", "t@example.org")] {
             let args = ["config", k, v].map(String::from);
-            assert!(run_git(&dir, &args, None).unwrap().0);
+            assert!(run_git(&dir, &args, None, None).unwrap().0);
         }
 
         std::fs::write(dir.join("a.txt"), "one\n").unwrap();

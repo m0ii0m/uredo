@@ -13,6 +13,7 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock", "s
 eframe = { version = "0.38.0", features = ["persistence"] }
 egui_extras = "0.38"
 git2 = { version = "0.21.0", default-features = false }
+keyring = "4.2"
 rfd = "0.18.0"
 rust-i18n = "4.2.4"
 serde = { version = "1.0.229", features = ["derive"] }
@@ -21,3 +22,6 @@ sys-locale = "0.3.2"
 [profile.release]
 lto = "thin"
 strip = true
+
+[target."cfg(unix)".dependencies]
+libc = "0.2"

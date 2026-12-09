@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **File > Settings…** with an SSH section: pick the private key to use, save its passphrase in
+  the system keyring, forget it, and test the connection to the current repository's remote
+- Passphrases, passwords and unknown host keys asked by ssh or git are shown in a small window,
+  with an option to remember the key passphrase in the system keyring
+
+### Fixed
+
+- Fetch, pull and push no longer hang forever when an SSH key needs a passphrase and no agent
+  holds it: git runs without a terminal, so a missing answer fails right away with git's message
+
 ## [0.2.0] - 2026-12-08
 
 ### Added

@@ -4,9 +4,11 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod askpass;
 mod git;
 mod graph;
 mod i18n;
+mod ssh;
 mod ui;
 
 rust_i18n::i18n!("locales", fallback = "en");
@@ -16,6 +18,11 @@ use std::path::PathBuf;
 use eframe::egui;
 
 fn main() -> eframe::Result {
+    // Started by ssh or git to ask for a passphrase or a password.
+    if askpass::requested() {
+        askpass::run();
+    }
+
     // `uredo [path]` opens the given repository directly.
     let cli_path = std::env::args_os().nth(1).map(PathBuf::from);
 

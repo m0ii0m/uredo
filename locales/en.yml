@@ -23,6 +23,7 @@ common:
   open_repo: "Open repository…"
   clone_repo: "Clone repository…"
   create_repo: "Create repository…"
+  save: "Save"
 
 # Date and time of commits, in chrono's strftime syntax.
 time:
@@ -33,6 +34,7 @@ menu:
   recent: "Recent"
   no_recent: "No recent repositories"
   quit: "Quit"
+  settings: "Settings…"
   view: "View"
   language: "Language"
   system_language: "System"
@@ -62,6 +64,7 @@ error:
   not_a_repo: "“%{path}” is not a Git repository"
   bare_repo: "bare repositories are not supported"
   spawn_git: "Could not run git: %{error}"
+  keyring: "System keyring error"
 
 ongoing:
   merge: "Merge in progress"
@@ -96,6 +99,7 @@ op:
   continue: "Continuing the current operation…"
   clone: "Cloning %{url}…"
   init: "Initializing %{path}…"
+  test_connection: "Testing the connection…"
 
 welcome:
   clone: "Clone…"
@@ -209,3 +213,29 @@ dialog:
   folder_exists: "This folder already exists."
   clone: "Clone"
   license: "License GPL-3.0-or-later"
+
+settings:
+  title: "Settings"
+  ssh: "SSH"
+  private_key: "Private key"
+  private_key_help: "Leave empty to let ssh pick the key (agent, ~/.ssh/config)."
+  passphrase: "Passphrase"
+  passphrase_hint: "Not saved: asked when needed"
+  passphrase_saved: "Saved in the system keyring"
+  passphrase_help: "Stored in the system keyring, never on disk."
+  forget: "Forget passphrase"
+  test: "Test connection"
+  test_hint: "Saves the settings, then contacts the remote of the current repository (git ls-remote)"
+  test_unavailable: "Open a repository with a remote to test the connection"
+  connection_ok: "Connection succeeded"
+
+# Window shown when ssh or git asks a question.
+askpass:
+  title: "uredo — Authentication"
+  unknown_host: "Unknown host"
+  connect: "Connect"
+  ok: "OK"
+  passphrase_for: "Passphrase of the SSH key %{key}"
+  remember: "Remember the passphrase (system keyring)"
+  refused: "The saved passphrase was refused."
+  keyring_error: "could not save the passphrase: %{error}"

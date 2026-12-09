@@ -16,6 +16,9 @@ Licensed under GPL-3.0-or-later.
 - Clone or create a repository, several repositories in tabs, recent repositories
 - Automatic refresh when the window regains focus, `F5`, `Ctrl+O`
 - English and French interface: follows the system language, or pick one in **View > Language**
+- **SSH**: passphrases, passwords and unknown host keys are asked in a small window (git never
+  waits on a terminal); choose a private key in **File > Settings…** and remember its passphrase
+  in the system keyring (Secret Service, macOS Keychain, Windows Credential Manager)
 
 ## Architecture
 
@@ -27,6 +30,7 @@ Licensed under GPL-3.0-or-later.
 | `src/app.rs` | Application state, tabs, actions, persistence |
 | `src/ui/` | **egui** views: toolbar, sidebar, history, working copy, diff, dialogs |
 | `src/i18n.rs`, `locales/` | Interface language; one YAML file of translations per language (`rust-i18n`) |
+| `src/ssh.rs`, `src/askpass.rs` | SSH key setting and keyring; `uredo` doubles as the askpass helper of ssh and git |
 
 Every change to a repository goes through `git` itself, so hooks, GPG/SSH signing, Git LFS,
 credential helpers and your `~/.gitconfig` behave exactly as they do on the command line.

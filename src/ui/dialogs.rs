@@ -1,10 +1,11 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Align, Key, Layout, RichText, Ui};
 use rust_i18n::t;
 
 use crate::app::Action;
 use crate::git::Op;
+use crate::ssh;
 
 pub enum Dialog {
     CreateBranch {
@@ -42,6 +43,19 @@ pub enum Dialog {
         title: String,
         text: String,
     },
+    Settings {
+        /// Private SSH key, as typed.
+        key: String,
+        /// New passphrase to save in the keyring; empty keeps the saved one.
+        passphrase: String,
+        /// Key whose passphrase is in the keyring, as given to ssh.
+        saved_key: Option<String>,
+        /// A repository is open: its remote can be contacted.
+        can_test: bool,
+        testing: bool,
+        /// Outcome of the connection test: (success, text).
+        test_result: Option<(bool, String)>,
+    },
     About,
 }
 
@@ -59,6 +73,22 @@ impl Dialog {
             title: title.to_owned(),
             text: text.to_owned(),
             op,
+        }
+    }
+
+    pub fn settings(ssh_key: Option<&Path>, can_test: bool) -> Self {
+        let key = ssh_key
+            .map(|k| k.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let saved_key =
+            (!key.is_empty() && ssh::saved_passphrase(&key).is_some()).then(|| key.clone());
+        Dialog::Settings {
+            key,
+            passphrase: String::new(),
+            saved_key,
+            can_test,
+            testing: false,
+            test_result: None,
         }
     }
 
@@ -282,6 +312,23 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog, actions: &mut Vec<Action>)
                 }
                 ok
             }
+            Dialog::Settings {
+                key,
+                passphrase,
+                saved_key,
+                can_test,
+                testing,
+                test_result,
+            } => settings(
+                ui,
+                key,
+                passphrase,
+                saved_key,
+                *can_test,
+                testing,
+                test_result,
+                actions,
+            ),
             Dialog::About => {
                 ui.vertical_centered(|ui| {
                     ui.heading(RichText::new("uredo").strong());
@@ -338,6 +385,125 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog, actions: &mut Vec<Action>)
         open = false;
     }
     open
+}
+
+/// The private key typed in the settings, `~` expanded; `None` if empty.
+fn settings_key(key: &str) -> Option<PathBuf> {
+    let key = key.trim();
+    (!key.is_empty()).then(|| ssh::expand_home(key))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn settings(
+    ui: &mut Ui,
+    key: &mut String,
+    passphrase: &mut String,
+    saved_key: &mut Option<String>,
+    can_test: bool,
+    testing: &mut bool,
+    test_result: &mut Option<(bool, String)>,
+    actions: &mut Vec<Action>,
+) -> Choice {
+    ui.heading(t!("settings.title"));
+    ui.add_space(6.0);
+    ui.strong(t!("settings.ssh"));
+    ui.separator();
+
+    ui.label(t!("settings.private_key"));
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::TextEdit::singleline(key)
+                .hint_text("~/.ssh/id_ed25519")
+                .desired_width(ui.available_width() - 30.0),
+        );
+        if ui.button("…").clicked()
+            && let Some(p) = rfd::FileDialog::new()
+                .set_directory(ssh::expand_home("~/.ssh"))
+                .pick_file()
+        {
+            *key = p.display().to_string();
+        }
+    });
+    ui.weak(t!("settings.private_key_help"));
+
+    let key_path = settings_key(key);
+    let key_str = key_path.as_ref().map(|p| p.to_string_lossy().into_owned());
+    let saved = key_str.is_some() && *saved_key == key_str;
+    ui.add_space(6.0);
+    ui.label(t!("settings.passphrase"));
+    let hint = if saved {
+        t!("settings.passphrase_saved")
+    } else {
+        t!("settings.passphrase_hint")
+    };
+    ui.add_enabled(
+        key_path.is_some(),
+        egui::TextEdit::singleline(passphrase)
+            .password(true)
+            .hint_text(hint)
+            .desired_width(f32::INFINITY),
+    );
+    ui.weak(t!("settings.passphrase_help"));
+
+    let save = |passphrase: &mut String, saved_key: &mut Option<String>| {
+        let action = Action::SaveSettings {
+            ssh_key: key_path.clone(),
+            passphrase: (key_path.is_some() && !passphrase.is_empty()).then(|| passphrase.clone()),
+        };
+        if key_path.is_some() && !passphrase.is_empty() {
+            *saved_key = key_str.clone();
+            passphrase.clear();
+        }
+        action
+    };
+
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(saved, egui::Button::new(t!("settings.forget")))
+            .clicked()
+            && let Some(k) = saved_key.take()
+        {
+            actions.push(Action::ForgetPassphrase(k));
+        }
+        let test = ui
+            .add_enabled(
+                can_test && !*testing,
+                egui::Button::new(t!("settings.test")),
+            )
+            .on_hover_text(t!("settings.test_hint"))
+            .on_disabled_hover_text(t!("settings.test_unavailable"));
+        if test.clicked() {
+            actions.push(save(passphrase, saved_key));
+            actions.push(Action::Git(Op::TestConnection));
+            *testing = true;
+            *test_result = None;
+        }
+        if *testing {
+            ui.add(egui::Spinner::new());
+        }
+    });
+    if let Some((ok, text)) = test_result {
+        let color = if *ok {
+            ui.visuals().text_color()
+        } else {
+            ui.visuals().error_fg_color
+        };
+        egui::ScrollArea::vertical()
+            .max_height(120.0)
+            .show(ui, |ui| {
+                ui.add(
+                    egui::Label::new(RichText::new(text.as_str()).monospace().color(color))
+                        .selectable(true),
+                );
+            });
+    }
+
+    let choice = buttons(ui, &t!("common.save"), true, true);
+    if choice == Choice::Ok {
+        actions.push(save(passphrase, saved_key));
+    }
+    choice
 }
 
 fn repo_name_from_url(url: &str) -> String {

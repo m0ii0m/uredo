@@ -22,6 +22,7 @@ common:
   open_repo: "Ouvrir un dépôt…"
   clone_repo: "Cloner un dépôt…"
   create_repo: "Créer un dépôt…"
+  save: "Enregistrer"
 
 time:
   format: "%d/%m/%Y %H:%M"
@@ -31,6 +32,7 @@ menu:
   recent: "Récents"
   no_recent: "Aucun dépôt récent"
   quit: "Quitter"
+  settings: "Paramètres…"
   view: "Affichage"
   language: "Langue"
   system_language: "Système"
@@ -60,6 +62,7 @@ error:
   not_a_repo: "« %{path} » n'est pas un dépôt Git"
   bare_repo: "les dépôts « bare » ne sont pas pris en charge"
   spawn_git: "Impossible de lancer git : %{error}"
+  keyring: "Erreur du trousseau du système"
 
 ongoing:
   merge: "Fusion en cours"
@@ -93,6 +96,7 @@ op:
   continue: "Poursuite de l'opération en cours…"
   clone: "Clonage de %{url}…"
   init: "Initialisation de %{path}…"
+  test_connection: "Test de la connexion…"
 
 welcome:
   clone: "Cloner…"
@@ -206,3 +210,29 @@ dialog:
   folder_exists: "Ce dossier existe déjà."
   clone: "Cloner"
   license: "Licence GPL-3.0-or-later"
+
+settings:
+  title: "Paramètres"
+  ssh: "SSH"
+  private_key: "Clé privée"
+  private_key_help: "Laisser vide pour laisser ssh choisir la clé (agent, ~/.ssh/config)."
+  passphrase: "Phrase de passe"
+  passphrase_hint: "Non enregistrée : demandée au besoin"
+  passphrase_saved: "Enregistrée dans le trousseau du système"
+  passphrase_help: "Conservée dans le trousseau du système, jamais sur le disque."
+  forget: "Oublier la phrase de passe"
+  test: "Tester la connexion"
+  test_hint: "Enregistre les paramètres, puis contacte le dépôt distant du dépôt courant (git ls-remote)"
+  test_unavailable: "Ouvrez un dépôt avec un dépôt distant pour tester la connexion"
+  connection_ok: "Connexion réussie"
+
+# Window shown when ssh or git asks a question.
+askpass:
+  title: "uredo — Authentification"
+  unknown_host: "Hôte inconnu"
+  connect: "Se connecter"
+  ok: "OK"
+  passphrase_for: "Phrase de passe de la clé SSH %{key}"
+  remember: "Mémoriser la phrase de passe (trousseau du système)"
+  refused: "La phrase de passe enregistrée a été refusée."
+  keyring_error: "impossible d'enregistrer la phrase de passe : %{error}"

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::git::{FileDiff, FileEntry, Op, OpResult, Repo, Snapshot, Worker};
 use crate::graph::{self, GraphRow};
 use crate::i18n::Language;
+use crate::ssh;
 use crate::ui::{self, Dialog};
 
 const STORAGE_KEY: &str = "uredo";
@@ -21,6 +22,10 @@ struct Persisted {
     active: usize,
     #[serde(default)]
     language: Language,
+    /// Private SSH key chosen in the settings. Its passphrase lives in the
+    /// system keyring, never here.
+    #[serde(default)]
+    ssh_key: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,13 +43,23 @@ pub enum Action {
     SelectView(View),
     SelectCommit(Oid),
     SelectCommitFile(usize),
-    SelectWorkdirFile { staged: bool, path: String },
+    SelectWorkdirFile {
+        staged: bool,
+        path: String,
+    },
     OpenRepo(PathBuf),
     PickRepo,
     InitRepo,
     SwitchTab(usize),
     CloseTab(usize),
     SetLanguage(Language),
+    OpenSettings,
+    SaveSettings {
+        ssh_key: Option<PathBuf>,
+        /// New passphrase of `ssh_key`, for the keyring.
+        passphrase: Option<String>,
+    },
+    ForgetPassphrase(String),
 }
 
 /// An open repository and everything displayed about it.
@@ -188,6 +203,7 @@ pub struct UredoApp {
     active: usize,
     recent: Vec<PathBuf>,
     language: Language,
+    ssh_key: Option<PathBuf>,
     worker: Worker,
     dialog: Option<Dialog>,
     /// Last message shown in the status bar: (success, text).
@@ -204,12 +220,15 @@ impl UredoApp {
             .and_then(|s| eframe::get_value(s, STORAGE_KEY))
             .unwrap_or_default();
         persisted.language.apply();
+        let mut worker = Worker::new(cc.egui_ctx.clone());
+        worker.set_ssh_key(persisted.ssh_key.clone());
         let mut app = Self {
             tabs: Vec::new(),
             active: 0,
             recent: persisted.recent,
             language: persisted.language,
-            worker: Worker::new(cc.egui_ctx.clone()),
+            ssh_key: persisted.ssh_key,
+            worker,
             dialog: None,
             message: None,
             busy_label: String::new(),
@@ -275,6 +294,27 @@ impl UredoApp {
     }
 
     fn handle_result(&mut self, res: OpResult) {
+        if res.was_test {
+            let text = if res.success {
+                t!("settings.connection_ok").into_owned()
+            } else {
+                res.output.clone()
+            };
+            if let Some(Dialog::Settings {
+                testing,
+                test_result,
+                ..
+            }) = &mut self.dialog
+            {
+                *testing = false;
+                *test_result = Some((res.success, text));
+                return;
+            }
+            if res.success {
+                self.message = Some((true, text));
+                return;
+            }
+        }
         if let Some(tab) = self
             .tabs
             .iter_mut()
@@ -368,6 +408,29 @@ impl UredoApp {
                 language.apply();
                 self.language = language;
             }
+            Action::OpenSettings => {
+                self.dialog = Some(Dialog::settings(
+                    self.ssh_key.as_deref(),
+                    !self.tabs.is_empty(),
+                ));
+            }
+            Action::SaveSettings {
+                ssh_key,
+                passphrase,
+            } => {
+                if let (Some(key), Some(passphrase)) = (&ssh_key, passphrase)
+                    && let Err(e) = ssh::save_passphrase(&key.to_string_lossy(), &passphrase)
+                {
+                    self.error(&t!("error.keyring"), e.to_string());
+                }
+                self.worker.set_ssh_key(ssh_key.clone());
+                self.ssh_key = ssh_key;
+            }
+            Action::ForgetPassphrase(key) => {
+                if let Err(e) = ssh::forget_passphrase(&key) {
+                    self.error(&t!("error.keyring"), e.to_string());
+                }
+            }
         }
     }
 
@@ -405,6 +468,10 @@ impl UredoApp {
                             }
                         }
                     });
+                    ui.separator();
+                    if ui.button(t!("menu.settings")).clicked() {
+                        actions.push(Action::OpenSettings);
+                    }
                     ui.separator();
                     if ui.button(t!("menu.quit")).clicked() {
                         ui.ctx().send_viewport_cmd(ViewportCommand::Close);
@@ -587,6 +654,7 @@ impl eframe::App for UredoApp {
                 .collect(),
             active: self.active,
             language: self.language,
+            ssh_key: self.ssh_key.clone(),
         };
         eframe::set_value(storage, STORAGE_KEY, &persisted);
     }
