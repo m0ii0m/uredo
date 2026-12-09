@@ -4281,6 +4281,7 @@ dependencies = [
  "git2",
  "keyring",
  "libc",
+ "pollster",
  "rfd",
  "rust-i18n",
  "serde",

@@ -5,6 +5,7 @@ use rust_i18n::t;
 
 use crate::app::Action;
 use crate::git::Op;
+use crate::picker::Pick;
 use crate::ssh;
 
 pub enum Dialog {
@@ -275,10 +276,8 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog, actions: &mut Vec<Action>)
                 ui.label(t!("dialog.parent_folder"));
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(parent).desired_width(320.0));
-                    if ui.button("…").clicked()
-                        && let Some(p) = rfd::FileDialog::new().pick_folder()
-                    {
-                        *parent = p.display().to_string();
+                    if ui.button("…").clicked() {
+                        actions.push(Action::Pick(Pick::CloneParent));
                     }
                 });
                 ui.label(t!("dialog.folder_name"));
@@ -416,12 +415,8 @@ fn settings(
                 .hint_text("~/.ssh/id_ed25519")
                 .desired_width(ui.available_width() - 30.0),
         );
-        if ui.button("…").clicked()
-            && let Some(p) = rfd::FileDialog::new()
-                .set_directory(ssh::expand_home("~/.ssh"))
-                .pick_file()
-        {
-            *key = p.display().to_string();
+        if ui.button("…").clicked() {
+            actions.push(Action::Pick(Pick::SshKey));
         }
     });
     ui.weak(t!("settings.private_key_help"));

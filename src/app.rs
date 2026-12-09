@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::git::{FileDiff, FileEntry, Op, OpResult, Repo, Snapshot, Worker};
 use crate::graph::{self, GraphRow};
 use crate::i18n::Language;
+use crate::picker::{Pick, Picker};
 use crate::ssh;
 use crate::ui::{self, Dialog};
 
@@ -48,8 +49,8 @@ pub enum Action {
         path: String,
     },
     OpenRepo(PathBuf),
-    PickRepo,
-    InitRepo,
+    /// Open a native file picker; the path is handled in `UredoApp::picked`.
+    Pick(Pick),
     SwitchTab(usize),
     CloseTab(usize),
     SetLanguage(Language),
@@ -205,6 +206,8 @@ pub struct UredoApp {
     language: Language,
     ssh_key: Option<PathBuf>,
     worker: Worker,
+    picker: Picker,
+    ctx: egui::Context,
     dialog: Option<Dialog>,
     /// Last message shown in the status bar: (success, text).
     message: Option<(bool, String)>,
@@ -229,6 +232,8 @@ impl UredoApp {
             language: persisted.language,
             ssh_key: persisted.ssh_key,
             worker,
+            picker: Picker::default(),
+            ctx: cc.egui_ctx.clone(),
             dialog: None,
             message: None,
             busy_label: String::new(),
@@ -349,6 +354,21 @@ impl UredoApp {
         }
     }
 
+    fn picked(&mut self, pick: Pick, path: PathBuf) {
+        match (pick, &mut self.dialog) {
+            (Pick::OpenRepo, _) => self.open_repo(&path),
+            (Pick::InitRepo, _) => self.submit(Op::Init(path)),
+            (Pick::CloneParent, Some(Dialog::Clone { parent, .. })) => {
+                *parent = path.display().to_string();
+            }
+            (Pick::SshKey, Some(Dialog::Settings { key, .. })) => {
+                *key = path.display().to_string();
+            }
+            // The dialog that asked for the path was closed meanwhile.
+            _ => {}
+        }
+    }
+
     fn apply(&mut self, action: Action) {
         match action {
             Action::Git(op) => self.submit(op),
@@ -379,22 +399,7 @@ impl UredoApp {
                 }
             }
             Action::OpenRepo(path) => self.open_repo(&path),
-            Action::PickRepo => {
-                if let Some(path) = rfd::FileDialog::new()
-                    .set_title(t!("picker.open_repo"))
-                    .pick_folder()
-                {
-                    self.open_repo(&path);
-                }
-            }
-            Action::InitRepo => {
-                if let Some(path) = rfd::FileDialog::new()
-                    .set_title(t!("picker.new_repo"))
-                    .pick_folder()
-                {
-                    self.submit(Op::Init(path));
-                }
-            }
+            Action::Pick(pick) => self.picker.open(&self.ctx, pick),
             Action::SwitchTab(i) => self.active = i.min(self.tabs.len().saturating_sub(1)),
             Action::CloseTab(i) => {
                 if i < self.tabs.len() {
@@ -450,13 +455,13 @@ impl UredoApp {
             egui::MenuBar::new().ui(ui, |ui| {
                 ui.menu_button(t!("menu.file"), |ui| {
                     if ui.button(t!("common.open_repo")).clicked() {
-                        actions.push(Action::PickRepo);
+                        actions.push(Action::Pick(Pick::OpenRepo));
                     }
                     if ui.button(t!("common.clone_repo")).clicked() {
                         actions.push(Action::Dialog(Dialog::clone_repo()));
                     }
                     if ui.button(t!("common.create_repo")).clicked() {
-                        actions.push(Action::InitRepo);
+                        actions.push(Action::Pick(Pick::InitRepo));
                     }
                     ui.menu_button(t!("menu.recent"), |ui| {
                         if self.recent.is_empty() {
@@ -532,7 +537,7 @@ impl UredoApp {
                     .on_hover_text(t!("menu.open_repo"))
                     .clicked()
                 {
-                    actions.push(Action::PickRepo);
+                    actions.push(Action::Pick(Pick::OpenRepo));
                 }
             });
         });
@@ -589,6 +594,9 @@ impl eframe::App for UredoApp {
         for res in self.worker.poll() {
             self.handle_result(res);
         }
+        if let Some((pick, Some(path))) = self.picker.poll() {
+            self.picked(pick, path);
+        }
 
         // Refresh when the window gets the focus back, like most Git GUIs.
         let focused = ui.input(|i| i.focused);
@@ -603,7 +611,7 @@ impl eframe::App for UredoApp {
                 actions.push(Action::Refresh);
             }
             if i.consume_key(egui::Modifiers::COMMAND, egui::Key::O) {
-                actions.push(Action::PickRepo);
+                actions.push(Action::Pick(Pick::OpenRepo));
             }
         });
 

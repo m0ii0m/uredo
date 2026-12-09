@@ -4,6 +4,7 @@ use eframe::egui::{self, RichText, Ui};
 use rust_i18n::t;
 
 use crate::app::Action;
+use crate::picker::Pick;
 use crate::ui::Dialog;
 
 pub fn show(ui: &mut Ui, recent: &[PathBuf], actions: &mut Vec<Action>) {
@@ -23,7 +24,7 @@ pub fn show(ui: &mut Ui, recent: &[PathBuf], actions: &mut Vec<Action>) {
                 .add(egui::Button::new(format!("📂 {}", t!("common.open_repo"))).min_size(size))
                 .clicked()
             {
-                actions.push(Action::PickRepo);
+                actions.push(Action::Pick(Pick::OpenRepo));
             }
             if ui
                 .add(egui::Button::new(format!("⬇ {}", t!("welcome.clone"))).min_size(size))
@@ -35,7 +36,7 @@ pub fn show(ui: &mut Ui, recent: &[PathBuf], actions: &mut Vec<Action>) {
                 .add(egui::Button::new(format!("✨ {}", t!("common.create_repo"))).min_size(size))
                 .clicked()
             {
-                actions.push(Action::InitRepo);
+                actions.push(Action::Pick(Pick::InitRepo));
             }
         });
         if !recent.is_empty() {

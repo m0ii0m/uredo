@@ -14,6 +14,7 @@ eframe = { version = "0.38.0", features = ["persistence"] }
 egui_extras = "0.38"
 git2 = { version = "0.21.0", default-features = false }
 keyring = "4.2"
+pollster = "1.0"
 rfd = "0.18.0"
 rust-i18n = "4.2.4"
 serde = { version = "1.0.229", features = ["derive"] }

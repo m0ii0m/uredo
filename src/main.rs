@@ -8,6 +8,7 @@ mod askpass;
 mod git;
 mod graph;
 mod i18n;
+mod picker;
 mod ssh;
 mod ui;
 
