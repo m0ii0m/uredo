@@ -6,6 +6,7 @@ use rust_i18n::t;
 use crate::app::{Action, RepoTab, View};
 use crate::git::{BranchInfo, Op};
 use crate::ui::Dialog;
+use crate::ui::push::PushDialog;
 
 pub fn show(ui: &mut Ui, tab: &RepoTab, actions: &mut Vec<Action>) {
     egui::ScrollArea::vertical()
@@ -159,11 +160,17 @@ fn local_branch(ui: &mut Ui, tab: &RepoTab, b: &BranchInfo, actions: &mut Vec<Ac
             if ui.button(t!("common.pull")).clicked() {
                 actions.push(Action::Git(Op::Pull));
             }
-            if ui.button(t!("common.push")).clicked() {
-                actions.push(Action::Git(Op::Push {
-                    set_upstream: b.upstream.is_none(),
-                    force: false,
-                }));
+            if ui
+                .add_enabled(
+                    !tab.snap.remotes.is_empty(),
+                    egui::Button::new(t!("sidebar.push")),
+                )
+                .clicked()
+            {
+                actions.push(Action::Dialog(Dialog::Push(PushDialog::new(
+                    &tab.snap,
+                    Some(&b.name),
+                ))));
             }
         }
         ui.separator();

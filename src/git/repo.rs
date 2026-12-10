@@ -63,6 +63,9 @@ pub struct BranchInfo {
     pub name: String,
     pub is_head: bool,
     pub upstream: Option<String>,
+    /// Remote and branch name (without `refs/heads/`) of the upstream, read
+    /// from `branch.<name>.remote` / `.merge`. Local branches only.
+    pub upstream_ref: Option<(String, String)>,
     pub ahead: usize,
     pub behind: usize,
     pub target: Option<Oid>,
@@ -310,8 +313,14 @@ impl Repo {
             {
                 (ahead, behind) = (a, b);
             }
+            let upstream_ref = if kind == BranchType::Local {
+                self.upstream_ref(&format!("refs/heads/{name}"))
+            } else {
+                None
+            };
             out.push(BranchInfo {
                 is_head: branch.is_head(),
+                upstream_ref,
                 upstream: upstream.and_then(|u| u.name().ok().flatten().map(str::to_owned)),
                 name,
                 ahead,
@@ -321,6 +330,33 @@ impl Repo {
         }
         out.sort_by_key(|a| a.name.to_lowercase());
         Ok(out)
+    }
+
+    /// `(remote, branch)` configured as the upstream of a local branch.
+    fn upstream_ref(&self, refname: &str) -> Option<(String, String)> {
+        let remote = self.inner.branch_upstream_remote(refname).ok()?;
+        let merge = self.inner.branch_upstream_merge(refname).ok()?;
+        let remote = lossy(&remote);
+        let merge = lossy(&merge);
+        let branch = merge.strip_prefix("refs/heads/")?;
+        // "." means a local upstream, not a remote one.
+        (remote != ".").then(|| (remote, branch.to_owned()))
+    }
+
+    /// Commits of `local` missing from `<remote>/<branch>` and the other way
+    /// round, from the remote-tracking branch. `None` when the remote branch
+    /// is not known locally (i.e. it would be created by a push).
+    pub fn compare_with_remote(
+        &self,
+        local: Oid,
+        remote: &str,
+        branch: &str,
+    ) -> Option<(usize, usize)> {
+        let theirs = self
+            .inner
+            .refname_to_id(&format!("refs/remotes/{remote}/{branch}"))
+            .ok()?;
+        self.inner.graph_ahead_behind(local, theirs).ok()
     }
 
     fn tags(&self) -> Result<Vec<(String, Oid)>> {

@@ -3,7 +3,7 @@ use rust_i18n::t;
 
 use crate::app::{Action, RepoTab};
 use crate::git::{FileEntry, FileState, Op};
-use crate::ui::{Dialog, diff, widgets};
+use crate::ui::{Dialog, diff, push, widgets};
 
 pub fn show(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
     egui::Panel::bottom("commit-box")
@@ -213,7 +213,8 @@ fn commit_box(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
                     amend: tab.amend,
                     push: tab
                         .push_after
-                        .then(|| tab.current_branch().is_some_and(|b| b.upstream.is_none())),
+                        .then(|| push::current_branch_spec(&tab.snap, false))
+                        .flatten(),
                 }));
             }
         });

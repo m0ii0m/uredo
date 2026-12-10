@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Push dialog**: the Push button now shows every local branch with a checkbox, the remote to
+  push to, the remote branch name (editable, defaults to the upstream), whether to track it, and
+  its state (commits ahead, new branch, or a warning when the push will be rejected). Options to
+  push all tags and to force with `--force-with-lease`
+
+### Changed
+
+- Pushing no longer assumes `origin`: "Push immediately" after a commit and force push go to the
+  current branch's upstream remote (else `origin`, else the first remote)
+- The status bar says what is being pushed and where (`main → origin/main`)
+
 ## [0.3.1] - 2026-12-09
 
 ### Fixed

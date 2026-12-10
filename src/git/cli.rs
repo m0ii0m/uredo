@@ -28,8 +28,8 @@ pub enum Op {
     Commit {
         message: String,
         amend: bool,
-        /// Push once committed. `Some(true)` also sets the upstream branch.
-        push: Option<bool>,
+        /// Push once committed.
+        push: Option<PushSpec>,
     },
     Checkout(String),
     CheckoutRemote(String),
@@ -66,10 +66,7 @@ pub enum Op {
     StashDrop(usize),
     Fetch,
     Pull,
-    Push {
-        set_upstream: bool,
-        force: bool,
-    },
+    Push(PushSpec),
     Abort(Ongoing),
     Continue(Ongoing),
     Clone {
@@ -79,6 +76,73 @@ pub enum Op {
     Init(PathBuf),
     /// Contacts the default remote, to check the SSH settings.
     TestConnection,
+}
+
+/// What a push sends, and where.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PushSpec {
+    pub remote: String,
+    pub branches: Vec<PushBranch>,
+    /// Also push all tags (`--tags`).
+    pub tags: bool,
+    /// `--force-with-lease`.
+    pub force: bool,
+}
+
+/// A local branch pushed to a branch of the remote.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PushBranch {
+    pub local: String,
+    pub remote_branch: String,
+    /// Make `remote_branch` the upstream of `local` (`-u`).
+    pub track: bool,
+}
+
+impl PushSpec {
+    /// `main → origin/main, dev → origin/develop`.
+    pub fn summary(&self) -> String {
+        let mut parts: Vec<String> = self
+            .branches
+            .iter()
+            .map(|b| format!("{} → {}/{}", b.local, self.remote, b.remote_branch))
+            .collect();
+        if self.tags {
+            parts.push(t!("op.push_tags", remote = self.remote).into_owned());
+        }
+        parts.join(", ")
+    }
+
+    /// One `git push` per group of branches: those to track (`-u`), then the
+    /// others. `--tags` goes with the first command.
+    fn commands(&self) -> Vec<Vec<String>> {
+        let (tracked, untracked): (Vec<&PushBranch>, Vec<&PushBranch>) =
+            self.branches.iter().partition(|b| b.track);
+        let mut cmds = Vec::new();
+        for (group, track) in [(tracked, true), (untracked, false)] {
+            let tags = self.tags && cmds.is_empty();
+            if group.is_empty() && !tags {
+                continue;
+            }
+            let mut args = vec!["push".to_owned()];
+            if self.force {
+                args.push("--force-with-lease".into());
+            }
+            if tags {
+                args.push("--tags".into());
+            }
+            if track && !group.is_empty() {
+                args.push("-u".into());
+            }
+            args.push(self.remote.clone());
+            args.extend(
+                group
+                    .iter()
+                    .map(|b| format!("refs/heads/{}:refs/heads/{}", b.local, b.remote_branch)),
+            );
+            cmds.push(args);
+        }
+        cmds
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,7 +186,7 @@ impl Op {
             Op::StashDrop(_) => t!("op.stash_drop"),
             Op::Fetch => t!("op.fetch"),
             Op::Pull => t!("op.pull"),
-            Op::Push { .. } => t!("op.push"),
+            Op::Push(spec) => t!("op.push", what = spec.summary()),
             Op::Abort(_) => t!("op.abort"),
             Op::Continue(_) => t!("op.continue"),
             Op::Clone { url, .. } => t!("op.clone", url = url),
@@ -170,10 +234,8 @@ impl Op {
                     args.push("--amend".into());
                 }
                 let mut cmds = vec![(args, Some(message.clone()))];
-                match push {
-                    Some(false) => cmds.push((c(&["push"]), None)),
-                    Some(true) => cmds.push((c(&["push", "-u", "origin", "HEAD"]), None)),
-                    None => {}
+                if let Some(spec) = push {
+                    cmds.extend(spec.commands().into_iter().map(|a| (a, None)));
                 }
                 cmds
             }
@@ -222,19 +284,7 @@ impl Op {
             Op::StashDrop(i) => one(c(&["stash", "drop", &format!("stash@{{{i}}}")])),
             Op::Fetch => one(c(&["fetch", "--all", "--prune", "--tags"])),
             Op::Pull => one(c(&["pull", "--no-edit"])),
-            Op::Push {
-                set_upstream,
-                force,
-            } => {
-                let mut args = c(&["push"]);
-                if *force {
-                    args.push("--force-with-lease".into());
-                }
-                if *set_upstream {
-                    args.extend(["-u".into(), "origin".into(), "HEAD".into()]);
-                }
-                one(args)
-            }
+            Op::Push(spec) => spec.commands().into_iter().map(|a| (a, None)).collect(),
             Op::Abort(o) => one(c(&[o.command().unwrap_or("merge"), "--abort"])),
             Op::Continue(o) => one(c(&[o.command().unwrap_or("merge"), "--continue"])),
             Op::Clone { url, dest } => one(vec![
@@ -500,5 +550,186 @@ mod tests {
         assert!(repo.status().unwrap().is_clean());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn branch(local: &str, remote_branch: &str, track: bool) -> PushBranch {
+        PushBranch {
+            local: local.into(),
+            remote_branch: remote_branch.into(),
+            track,
+        }
+    }
+
+    fn spec(branches: Vec<PushBranch>, tags: bool, force: bool) -> PushSpec {
+        PushSpec {
+            remote: "origin".into(),
+            branches,
+            tags,
+            force,
+        }
+    }
+
+    fn args(cmds: Vec<Vec<String>>) -> Vec<String> {
+        cmds.into_iter().map(|c| c.join(" ")).collect()
+    }
+
+    #[test]
+    fn push_commands_group_tracked_branches() {
+        let s = spec(
+            vec![
+                branch("main", "main", true),
+                branch("dev", "develop", false),
+                branch("fix", "fix", true),
+            ],
+            false,
+            false,
+        );
+        assert_eq!(
+            args(s.commands()),
+            [
+                "push -u origin refs/heads/main:refs/heads/main refs/heads/fix:refs/heads/fix",
+                "push origin refs/heads/dev:refs/heads/develop",
+            ]
+        );
+        let s = spec(vec![branch("dev", "develop", false)], false, false);
+        assert_eq!(
+            args(s.commands()),
+            ["push origin refs/heads/dev:refs/heads/develop"]
+        );
+    }
+
+    #[test]
+    fn push_commands_options() {
+        let s = spec(
+            vec![branch("main", "main", true), branch("dev", "dev", false)],
+            true,
+            true,
+        );
+        assert_eq!(
+            args(s.commands()),
+            [
+                "push --force-with-lease --tags -u origin refs/heads/main:refs/heads/main",
+                "push --force-with-lease origin refs/heads/dev:refs/heads/dev",
+            ]
+        );
+        // Tags alone.
+        assert_eq!(
+            args(spec(vec![], true, false).commands()),
+            ["push --tags origin"]
+        );
+        assert!(spec(vec![], false, false).commands().is_empty());
+    }
+
+    #[test]
+    fn commit_then_push() {
+        let op = Op::Commit {
+            message: "m\n".into(),
+            amend: false,
+            push: Some(spec(vec![branch("main", "main", true)], false, false)),
+        };
+        let cmds: Vec<String> = op
+            .commands()
+            .into_iter()
+            .map(|(a, _)| a.join(" "))
+            .collect();
+        assert_eq!(
+            cmds,
+            [
+                "commit -F -",
+                "push -u origin refs/heads/main:refs/heads/main"
+            ]
+        );
+    }
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        let (ok, out) = run_git(dir, &args, None, None).unwrap();
+        assert!(ok, "git {}: {out}", args.join(" "));
+        out
+    }
+
+    #[test]
+    fn push_to_a_bare_repository() {
+        let root = std::env::temp_dir().join(format!("uredo-push-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (bare, dir) = (root.join("server.git"), root.join("work"));
+        std::fs::create_dir_all(&dir).unwrap();
+        git(&root, &["init", "-q", "--bare", "server.git"]);
+        git(&dir, &["init", "-q", "-b", "main"]);
+        git(&dir, &["config", "user.name", "Test"]);
+        git(&dir, &["config", "user.email", "t@example.org"]);
+        git(&dir, &["remote", "add", "origin", &bare.to_string_lossy()]);
+        std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+        exec(&dir, Op::StageAll);
+        exec(
+            &dir,
+            Op::Commit {
+                message: "first\n".into(),
+                amend: false,
+                push: None,
+            },
+        );
+        git(&dir, &["branch", "feature"]);
+        git(&dir, &["tag", "v1"]);
+
+        exec(
+            &dir,
+            Op::Push(spec(
+                vec![
+                    branch("main", "main", true),
+                    branch("feature", "renamed", false),
+                ],
+                true,
+                false,
+            )),
+        );
+        let heads = git(&dir, &["ls-remote", "--heads", "origin"]);
+        assert!(heads.contains("refs/heads/main"), "{heads}");
+        assert!(heads.contains("refs/heads/renamed"), "{heads}");
+        assert!(!heads.contains("refs/heads/feature"), "{heads}");
+        assert!(git(&dir, &["ls-remote", "--tags", "origin"]).contains("refs/tags/v1"));
+        assert_eq!(
+            git(&dir, &["config", "branch.main.merge"]).trim(),
+            "refs/heads/main"
+        );
+        let (ok, _) = run_git(
+            &dir,
+            &["config".into(), "branch.feature.merge".into()],
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(!ok, "feature must not track anything");
+
+        // The snapshot sees the upstream, and the comparison the new commit.
+        std::fs::write(dir.join("a.txt"), "two\n").unwrap();
+        exec(&dir, Op::StageAll);
+        exec(
+            &dir,
+            Op::Commit {
+                message: "second\n".into(),
+                amend: false,
+                push: None,
+            },
+        );
+        let mut repo = Repo::open(&dir).unwrap();
+        let snap = repo.snapshot().unwrap();
+        let main = snap
+            .local_branches
+            .iter()
+            .find(|b| b.name == "main")
+            .unwrap();
+        assert_eq!(
+            main.upstream_ref,
+            Some(("origin".to_owned(), "main".to_owned()))
+        );
+        let head = main.target.unwrap();
+        assert_eq!(
+            repo.compare_with_remote(head, "origin", "main"),
+            Some((1, 0))
+        );
+        assert_eq!(repo.compare_with_remote(head, "origin", "nope"), None);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

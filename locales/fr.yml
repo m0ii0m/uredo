@@ -91,7 +91,8 @@ op:
   stash_drop: "Suppression du remisage…"
   fetch: "Fetch…"
   pull: "Pull…"
-  push: "Push…"
+  push: "Envoi de %{what}…"
+  push_tags: "tags → %{remote}"
   abort: "Abandon de l'opération en cours…"
   continue: "Poursuite de l'opération en cours…"
   clone: "Clonage de %{url}…"
@@ -104,7 +105,7 @@ welcome:
 
 toolbar:
   pull_hint: "Récupérer et intégrer les modifications distantes"
-  push_hint: "Envoyer la branche courante"
+  push_hint: "Choisir les branches à envoyer et leur destination"
   force_push: "Push forcé (--force-with-lease)…"
   fetch_hint: "Récupérer toutes les branches distantes"
   branch: "Branche"
@@ -128,6 +129,7 @@ sidebar:
   new_branch_here: "Nouvelle branche à partir d'ici…"
   no_remotes: "Aucun dépôt distant"
   merge_into_current: "Fusionner dans la branche courante"
+  push: "Push…"
 
 workdir:
   staged: "Indexés (%{count})"
@@ -183,7 +185,7 @@ confirm:
   rebase_title: "Rebase"
   rebase_text: "Rejouer les commits de %{current} au-dessus de %{target} ?"
   force_push_title: "Push forcé"
-  force_push_text: "Réécrire la branche distante avec la branche locale ?\nLes commits distants absents en local seront perdus."
+  force_push_text: "Réécrire la branche distante avec la branche locale ?\n%{what}\nLes commits distants absents en local seront perdus."
   reset_hard_title: "Reset hard"
   reset_hard_text: "Déplacer %{head} sur %{commit} et ABANDONNER toutes les modifications locales non commitées ?"
 
@@ -210,6 +212,26 @@ dialog:
   folder_exists: "Ce dossier existe déjà."
   clone: "Cloner"
   license: "Licence GPL-3.0-or-later"
+
+push:
+  title: "Push"
+  remote: "Dépôt distant :"
+  check_all: "Tout cocher / décocher"
+  local_branch: "Branche locale"
+  remote_branch: "Branche distante"
+  track: "Suivre"
+  track_hint: "Faire de la branche distante l'upstream de la branche locale (-u)"
+  state: "État"
+  invalid_name: "nom invalide"
+  new_branch: "nouvelle branche"
+  up_to_date: "à jour"
+  rejected: "%{arrows} : en retard, le push sera refusé"
+  overwritten: "%{arrows} : des commits distants seront perdus"
+  nothing: "Rien à pousser : cochez au moins une branche."
+  tracking: "suivie"
+  all_tags: "Pousser tous les tags"
+  force: "Forcer (--force-with-lease)"
+  force_warning: "Les commits distants absents en local seront perdus (sauf si quelqu'un a poussé depuis le dernier fetch)."
 
 settings:
   title: "Paramètres"

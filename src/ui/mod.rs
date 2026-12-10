@@ -1,6 +1,7 @@
 pub mod dialogs;
 pub mod diff;
 pub mod history;
+pub mod push;
 pub mod sidebar;
 pub mod status;
 pub mod toolbar;

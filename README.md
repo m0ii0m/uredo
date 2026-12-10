@@ -10,7 +10,8 @@ Licensed under GPL-3.0-or-later.
 - **Commit**: message box, amend the last commit, push right after committing, `Ctrl+Enter`
 - **Branches**: create, checkout (double-click), merge, rebase, delete, track remote branches
 - **Commits** (right-click): checkout, create a branch or tag here, cherry-pick, revert, reset soft / mixed / hard, copy SHA
-- **Remotes**: fetch, pull, push (sets the upstream when needed), force push with `--force-with-lease`
+- **Remotes**: fetch, pull, push dialog (choose branches, remote and remote branch names, tracking,
+  tags), force push with `--force-with-lease`
 - **Stashes**: create, apply, pop, drop
 - Conflicted merge / rebase / cherry-pick: abort or continue from the status bar
 - Clone or create a repository, several repositories in tabs, recent repositories

@@ -3,8 +3,9 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, Align, Key, Layout, RichText, Ui};
 use rust_i18n::t;
 
+use super::push::{self, PushDialog};
 use crate::app::Action;
-use crate::git::Op;
+use crate::git::{Op, Repo};
 use crate::picker::Pick;
 use crate::ssh;
 
@@ -35,6 +36,7 @@ pub enum Dialog {
         /// The name was edited by hand: stop deriving it from the URL.
         name_edited: bool,
     },
+    Push(PushDialog),
     Confirm {
         title: String,
         text: String,
@@ -124,14 +126,19 @@ impl Autofocus for egui::Response {
 
 /// Outcome of the buttons row.
 #[derive(PartialEq)]
-enum Choice {
+pub(super) enum Choice {
     None,
     Ok,
     Cancel,
 }
 
 /// `enter_submits` must be false while the user types in a multi-line field.
-fn buttons(ui: &mut Ui, ok_label: &str, ok_enabled: bool, enter_submits: bool) -> Choice {
+pub(super) fn buttons(
+    ui: &mut Ui,
+    ok_label: &str,
+    ok_enabled: bool,
+    enter_submits: bool,
+) -> Choice {
     ui.add_space(8.0);
     let mut choice = Choice::None;
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -154,15 +161,25 @@ fn buttons(ui: &mut Ui, ok_label: &str, ok_enabled: bool, enter_submits: bool) -
     choice
 }
 
-fn valid_ref_name(name: &str) -> bool {
+pub(super) fn valid_ref_name(name: &str) -> bool {
     !name.is_empty() && git2::Reference::is_valid_name(&format!("refs/heads/{name}"))
 }
 
-/// Draws the dialog. Returns `false` once it must be closed.
-pub fn show(ctx: &egui::Context, dialog: &mut Dialog, actions: &mut Vec<Action>) -> bool {
+/// Draws the dialog. `repo` is the repository of the current tab, if any.
+/// Returns `false` once it must be closed.
+pub fn show(
+    ctx: &egui::Context,
+    dialog: &mut Dialog,
+    repo: Option<&Repo>,
+    actions: &mut Vec<Action>,
+) -> bool {
     let mut open = true;
     let modal = egui::Modal::new(egui::Id::unique("uredo-dialog")).show(ctx, |ui| {
-        ui.set_width(420.0);
+        ui.set_width(if matches!(dialog, Dialog::Push(_)) {
+            680.0
+        } else {
+            420.0
+        });
         let choice = match dialog {
             Dialog::CreateBranch { at, name, checkout } => {
                 ui.heading(t!("dialog.new_branch"));
@@ -301,6 +318,7 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog, actions: &mut Vec<Action>)
                 }
                 ok
             }
+            Dialog::Push(d) => push::show(ui, d, repo, actions),
             Dialog::Confirm { title, text, op } => {
                 ui.heading(title.as_str());
                 ui.add_space(6.0);

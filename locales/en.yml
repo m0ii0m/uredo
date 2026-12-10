@@ -94,7 +94,8 @@ op:
   stash_drop: "Deleting stash…"
   fetch: "Fetching…"
   pull: "Pulling…"
-  push: "Pushing…"
+  push: "Pushing %{what}…"
+  push_tags: "tags → %{remote}"
   abort: "Aborting the current operation…"
   continue: "Continuing the current operation…"
   clone: "Cloning %{url}…"
@@ -107,7 +108,7 @@ welcome:
 
 toolbar:
   pull_hint: "Fetch and integrate remote changes"
-  push_hint: "Send the current branch"
+  push_hint: "Choose the branches to send and where"
   force_push: "Force push (--force-with-lease)…"
   fetch_hint: "Fetch all remote branches"
   branch: "Branch"
@@ -131,6 +132,7 @@ sidebar:
   new_branch_here: "New branch from here…"
   no_remotes: "No remotes"
   merge_into_current: "Merge into current branch"
+  push: "Push…"
 
 workdir:
   staged: "Staged (%{count})"
@@ -186,7 +188,7 @@ confirm:
   rebase_title: "Rebase"
   rebase_text: "Replay the commits of %{current} on top of %{target}?"
   force_push_title: "Force push"
-  force_push_text: "Overwrite the remote branch with the local branch?\nRemote commits missing locally will be lost."
+  force_push_text: "Overwrite the remote branch with the local branch?\n%{what}\nRemote commits missing locally will be lost."
   reset_hard_title: "Hard reset"
   reset_hard_text: "Move %{head} to %{commit} and DISCARD all uncommitted local changes?"
 
@@ -213,6 +215,26 @@ dialog:
   folder_exists: "This folder already exists."
   clone: "Clone"
   license: "License GPL-3.0-or-later"
+
+push:
+  title: "Push"
+  remote: "Push to remote:"
+  check_all: "Check / uncheck all"
+  local_branch: "Local branch"
+  remote_branch: "Remote branch"
+  track: "Track"
+  track_hint: "Make the remote branch the upstream of the local branch (-u)"
+  state: "Status"
+  invalid_name: "invalid name"
+  new_branch: "new branch"
+  up_to_date: "up to date"
+  rejected: "%{arrows}: behind, the push will be rejected"
+  overwritten: "%{arrows}: remote commits will be lost"
+  nothing: "Nothing to push: check at least one branch."
+  tracking: "tracking"
+  all_tags: "Push all tags"
+  force: "Force (--force-with-lease)"
+  force_warning: "Remote commits missing locally will be lost (unless someone pushed since the last fetch)."
 
 settings:
   title: "Settings"

@@ -641,8 +641,9 @@ impl eframe::App for UredoApp {
             }
         }
 
+        let repo = self.tabs.get(self.active).map(|t| &t.repo);
         if let Some(dialog) = &mut self.dialog
-            && !ui::dialogs::show(ui.ctx(), dialog, &mut actions)
+            && !ui::dialogs::show(ui.ctx(), dialog, repo, &mut actions)
         {
             self.dialog = None;
         }

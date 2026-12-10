@@ -4,6 +4,7 @@ use rust_i18n::t;
 use crate::app::{Action, RepoTab, View};
 use crate::git::Op;
 use crate::ui::Dialog;
+use crate::ui::push::{self, PushDialog};
 
 fn big(ui: &mut Ui, icon: &str, label: &str, enabled: bool) -> egui::Response {
     let text = RichText::new(format!("{icon}\n{label}"));
@@ -50,25 +51,26 @@ pub fn show(ui: &mut Ui, tab: &RepoTab, busy: bool, actions: &mut Vec<Action>) {
             ui,
             "⬆",
             &format!("{}{}", t!("common.push"), badge(ahead)),
-            has_remote && !busy && branch.is_some(),
+            has_remote && !busy && !tab.snap.local_branches.is_empty(),
         )
         .on_hover_text(t!("toolbar.push_hint"));
         if push.clicked() {
-            let set_upstream = branch.is_some_and(|b| b.upstream.is_none());
-            actions.push(Action::Git(Op::Push {
-                set_upstream,
-                force: false,
-            }));
+            actions.push(Action::Dialog(Dialog::Push(PushDialog::new(
+                &tab.snap,
+                tab.snap.head.as_deref(),
+            ))));
         }
         push.context_menu(|ui| {
-            if ui.button(t!("toolbar.force_push")).clicked() {
+            let spec = push::current_branch_spec(&tab.snap, true);
+            if ui
+                .add_enabled(spec.is_some(), Button::new(t!("toolbar.force_push")))
+                .clicked()
+                && let Some(spec) = spec
+            {
                 actions.push(Action::Dialog(Dialog::confirm(
                     &t!("confirm.force_push_title"),
-                    &t!("confirm.force_push_text"),
-                    Op::Push {
-                        set_upstream: false,
-                        force: true,
-                    },
+                    &t!("confirm.force_push_text", what = spec.summary()),
+                    Op::Push(spec),
                 )));
             }
         });
