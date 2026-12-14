@@ -57,16 +57,18 @@ Prebuilt binaries for Linux, Windows and macOS are attached to each
 
 ## Releasing
 
-uredo follows [Semantic Versioning](https://semver.org/). To publish version `X.Y.Z`:
+uredo follows [Semantic Versioning](https://semver.org/). `main` only changes through pull
+requests, so a release takes two steps. To publish version `X.Y.Z`:
 
-1. Set `version = "X.Y.Z"` in `Cargo.toml`, then run `cargo build` so that `Cargo.lock` is updated.
-2. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` and add a new empty
-   `## [Unreleased]` section above it.
-3. Commit, then tag and push:
+1. On a `chore/release-vX.Y.Z` branch, set `version = "X.Y.Z"` in `Cargo.toml` and run
+   `cargo build` so that `Cargo.lock` is updated. In `CHANGELOG.md`, rename `## [Unreleased]` to
+   `## [X.Y.Z] - YYYY-MM-DD` and add a new empty `## [Unreleased]` section above it.
+2. Open a pull request titled `chore(release): vX.Y.Z` and squash-merge it once CI passes.
+3. Tag the merge commit and push the tag:
    ```sh
-   git commit -am "Release vX.Y.Z"
+   git switch main && git pull
    git tag vX.Y.Z
-   git push origin main vX.Y.Z
+   git push origin vX.Y.Z
    ```
 
 The `Release` workflow then checks that the tag matches `Cargo.toml`, builds the binaries for every
