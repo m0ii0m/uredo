@@ -359,6 +359,24 @@ impl Repo {
         self.inner.graph_ahead_behind(local, theirs).ok()
     }
 
+    /// Whether HEAD contains every commit of a local branch and of its
+    /// upstream, i.e. deleting both loses nothing.
+    pub fn merged_into_head(&self, branch: &BranchInfo) -> bool {
+        let Some(head) = self.head().1 else {
+            return false;
+        };
+        let upstream = branch.upstream.as_ref().and_then(|name| {
+            self.inner
+                .refname_to_id(&format!("refs/remotes/{name}"))
+                .ok()
+        });
+        branch
+            .target
+            .into_iter()
+            .chain(upstream)
+            .all(|tip| tip == head || self.inner.graph_descendant_of(head, tip).unwrap_or(false))
+    }
+
     fn tags(&self) -> Result<Vec<(String, Oid)>> {
         let mut out = Vec::new();
         for name in self
@@ -581,6 +599,18 @@ impl Repo {
     }
 }
 
+/// Splits `<remote>/<branch>`. Remote names may contain slashes: the longest
+/// matching one wins. `None` if the remote is not configured.
+pub fn split_remote_branch<'a>(name: &'a str, remotes: &[String]) -> Option<(&'a str, &'a str)> {
+    remotes
+        .iter()
+        .filter_map(|r| {
+            let branch = name.strip_prefix(r.as_str())?.strip_prefix('/')?;
+            Some((&name[..r.len()], branch))
+        })
+        .max_by_key(|(remote, _)| remote.len())
+}
+
 fn lossy(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
 }
@@ -638,4 +668,21 @@ fn render_diff(diff: &Diff<'_>, idx: usize) -> FileDiff {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_remote_branch;
+
+    #[test]
+    fn splits_remote_branches_on_the_longest_remote() {
+        let remotes = ["origin", "a", "a/b"].map(String::from);
+        let split = |name| split_remote_branch(name, &remotes);
+        assert_eq!(split("origin/main"), Some(("origin", "main")));
+        assert_eq!(split("origin/feat/x"), Some(("origin", "feat/x")));
+        assert_eq!(split("a/b/main"), Some(("a/b", "main")));
+        assert_eq!(split("a/main"), Some(("a", "main")));
+        assert_eq!(split("original/main"), None);
+        assert_eq!(split("gone/main"), None);
+    }
 }

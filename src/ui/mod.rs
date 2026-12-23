@@ -4,6 +4,7 @@ pub mod history;
 pub mod push;
 pub mod sidebar;
 pub mod status;
+pub mod tags;
 pub mod toolbar;
 pub mod welcome;
 pub mod widgets;

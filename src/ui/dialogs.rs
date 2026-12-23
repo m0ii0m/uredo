@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, Align, Key, Layout, RichText, Ui};
 use rust_i18n::t;
 
-use super::push::{self, PushDialog};
+use super::push::{self, PushDialog, default_remote};
 use crate::app::Action;
-use crate::git::{Op, Repo};
+use crate::git::{BranchInfo, Op, Repo};
 use crate::picker::Pick;
 use crate::ssh;
 
@@ -19,11 +19,21 @@ pub enum Dialog {
     DeleteBranch {
         name: String,
         force: bool,
+        /// `(remote, branch)` that can be deleted too.
+        upstream: Option<(String, String)>,
+        delete_upstream: bool,
+        /// Deleting both branches loses no commit of theirs.
+        merged: bool,
     },
     CreateTag {
         at: String,
         name: String,
         message: String,
+        push: RemoteChoice,
+    },
+    DeleteTag {
+        name: String,
+        on_remote: RemoteChoice,
     },
     Stash {
         message: String,
@@ -62,7 +72,80 @@ pub enum Dialog {
     About,
 }
 
+/// A checkbox extending an operation to a remote, with the choice of the
+/// remote when there are several.
+pub struct RemoteChoice {
+    checked: bool,
+    remotes: Vec<String>,
+    remote: Option<String>,
+}
+
+impl RemoteChoice {
+    fn new(remotes: &[String], checked: bool) -> Self {
+        Self {
+            checked,
+            remotes: remotes.to_vec(),
+            remote: default_remote(remotes, None),
+        }
+    }
+
+    /// Draws nothing when the repository has no remote.
+    fn show(&mut self, ui: &mut Ui, label: impl Fn(&str) -> String) {
+        let Some(remote) = &mut self.remote else {
+            return;
+        };
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.checked, label(remote));
+            if self.remotes.len() > 1 {
+                egui::ComboBox::from_id_salt("remote-choice")
+                    .selected_text(remote.as_str())
+                    .show_ui(ui, |ui| {
+                        for r in &self.remotes {
+                            ui.selectable_value(remote, r.clone(), r.as_str());
+                        }
+                    });
+            }
+        });
+    }
+
+    /// The remote, if the box is checked.
+    fn chosen(&self) -> Option<String> {
+        self.remote.clone().filter(|_| self.checked)
+    }
+}
+
 impl Dialog {
+    /// `merged`: see [`Repo::merged_into_head`].
+    pub fn delete_branch(branch: &BranchInfo, merged: bool) -> Self {
+        Dialog::DeleteBranch {
+            name: branch.name.clone(),
+            force: false,
+            // Without a remote-tracking branch, it is already gone.
+            upstream: branch
+                .upstream_ref
+                .clone()
+                .filter(|_| branch.upstream.is_some()),
+            delete_upstream: false,
+            merged,
+        }
+    }
+
+    pub fn create_tag(at: String, remotes: &[String], push: bool) -> Self {
+        Dialog::CreateTag {
+            at,
+            name: String::new(),
+            message: String::new(),
+            push: RemoteChoice::new(remotes, push),
+        }
+    }
+
+    pub fn delete_tag(name: &str, remotes: &[String]) -> Self {
+        Dialog::DeleteTag {
+            name: name.to_owned(),
+            on_remote: RemoteChoice::new(remotes, false),
+        }
+    }
+
     pub fn create_branch(at: Option<String>) -> Self {
         Dialog::CreateBranch {
             at,
@@ -206,21 +289,63 @@ pub fn show(
                 }
                 ok
             }
-            Dialog::DeleteBranch { name, force } => {
+            Dialog::DeleteBranch {
+                name,
+                force,
+                upstream,
+                delete_upstream,
+                merged,
+            } => {
                 ui.heading(t!("dialog.delete_branch"));
                 ui.add_space(6.0);
                 ui.label(t!("dialog.delete_branch_text", name = name));
                 ui.checkbox(force, t!("dialog.force_delete"));
-                let ok = buttons(ui, &t!("common.delete"), true, false);
+                if let Some((remote, branch)) = upstream {
+                    let name = format!("{remote}/{branch}");
+                    ui.checkbox(delete_upstream, t!("dialog.also_delete", name = name));
+                }
+                // `git branch -d` accepts a branch merged into its upstream
+                // only: deleting the upstream as well would lose its commits.
+                let unsafe_delete = *delete_upstream && !*merged;
+                if unsafe_delete {
+                    ui.colored_label(
+                        ui.visuals().warn_fg_color,
+                        t!("dialog.delete_both_unmerged"),
+                    );
+                }
+                let allowed = !unsafe_delete || *force;
+                let ok = buttons(ui, &t!("common.delete"), allowed, false);
                 if ok == Choice::Ok {
                     actions.push(Action::Git(Op::DeleteBranch {
                         name: name.clone(),
                         force: *force,
+                        upstream: upstream.clone().filter(|_| *delete_upstream),
                     }));
                 }
                 ok
             }
-            Dialog::CreateTag { at, name, message } => {
+            Dialog::DeleteTag { name, on_remote } => {
+                ui.heading(t!("dialog.delete_tag"));
+                ui.add_space(6.0);
+                ui.label(t!("dialog.delete_tag_text", name = name));
+                on_remote.show(ui, |remote| {
+                    t!("dialog.also_delete_on", remote = remote).into_owned()
+                });
+                let ok = buttons(ui, &t!("common.delete"), true, false);
+                if ok == Choice::Ok {
+                    actions.push(Action::Git(Op::DeleteTag {
+                        name: name.clone(),
+                        remote: on_remote.chosen(),
+                    }));
+                }
+                ok
+            }
+            Dialog::CreateTag {
+                at,
+                name,
+                message,
+                push,
+            } => {
                 ui.heading(t!("dialog.new_tag"));
                 ui.add_space(6.0);
                 ui.label(t!("dialog.tag_at", commit = &at[..at.len().min(10)]));
@@ -238,6 +363,9 @@ pub fn show(
                             .desired_width(f32::INFINITY),
                     )
                     .has_focus();
+                push.show(ui, |remote| {
+                    t!("dialog.push_tag", remote = remote).into_owned()
+                });
                 let valid = !name.trim().is_empty()
                     && git2::Reference::is_valid_name(&format!("refs/tags/{}", name.trim()));
                 let ok = buttons(ui, &t!("common.create"), valid, !typing_message);
@@ -247,6 +375,7 @@ pub fn show(
                         name: name.trim().to_owned(),
                         at: at.clone(),
                         message: (!m.is_empty()).then(|| m.to_owned()),
+                        push: push.chosen(),
                     }));
                 }
                 ok

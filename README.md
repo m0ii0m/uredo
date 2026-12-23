@@ -9,9 +9,10 @@ Licensed under GPL-3.0-or-later.
 - **Working copy**: stage / unstage files (one by one or all at once), discard changes, staged and unstaged diffs
 - **Commit**: message box, amend the last commit, push right after committing, `Ctrl+Enter`
 - **Branches**: create, checkout (double-click), merge, rebase, delete, track remote branches
+- **Tags**: create, push, push all, delete locally and on the remote; tags not pushed yet stand out
 - **Commits** (right-click): checkout, create a branch or tag here, cherry-pick, revert, reset soft / mixed / hard, copy SHA
 - **Remotes**: fetch, pull, push dialog (choose branches, remote and remote branch names, tracking,
-  tags), force push with `--force-with-lease`
+  tags), force push with `--force-with-lease`, delete remote branches
 - **Stashes**: create, apply, pop, drop
 - Conflicted merge / rebase / cherry-pick: abort or continue from the status bar
 - Clone or create a repository, several repositories in tabs, recent repositories

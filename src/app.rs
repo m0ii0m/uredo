@@ -5,7 +5,7 @@ use git2::Oid;
 use rust_i18n::t;
 use serde::{Deserialize, Serialize};
 
-use crate::git::{FileDiff, FileEntry, Op, OpResult, Repo, Snapshot, Worker};
+use crate::git::{FileDiff, FileEntry, Op, OpResult, RemoteTags, Repo, Snapshot, Worker};
 use crate::graph::{self, GraphRow};
 use crate::i18n::Language;
 use crate::picker::{Pick, Picker};
@@ -27,6 +27,9 @@ struct Persisted {
     /// system keyring, never here.
     #[serde(default)]
     ssh_key: Option<PathBuf>,
+    /// Last choice of "Push the tag" in the New tag dialog.
+    #[serde(default)]
+    push_new_tags: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +43,8 @@ pub enum View {
 pub enum Action {
     Git(Op),
     Dialog(Dialog),
+    /// Open the New tag dialog for the given commit id.
+    NewTag(String),
     Refresh,
     SelectView(View),
     SelectCommit(Oid),
@@ -80,6 +85,9 @@ pub struct RepoTab {
     pub push_after: bool,
     /// Scroll the history so that the selected commit is visible.
     pub scroll_to_commit: bool,
+    /// Tags of the default remote, read after each fetch or push. `None`
+    /// when unknown.
+    remote_tags: Option<RemoteTags>,
 }
 
 impl RepoTab {
@@ -105,6 +113,7 @@ impl RepoTab {
             amend: false,
             push_after: false,
             scroll_to_commit: false,
+            remote_tags: None,
         };
         tab.prefill_message();
         tab.select_default();
@@ -194,6 +203,14 @@ impl RepoTab {
             .map(|c| c.message.as_str())
     }
 
+    /// The default remote, if it is known not to have this tag.
+    pub fn tag_missing_on(&self, tag: &str) -> Option<&str> {
+        self.remote_tags
+            .as_ref()
+            .filter(|t| !t.names.contains(tag))
+            .map(|t| t.remote.as_str())
+    }
+
     pub fn current_branch(&self) -> Option<&crate::git::BranchInfo> {
         self.snap.local_branches.iter().find(|b| b.is_head)
     }
@@ -205,6 +222,7 @@ pub struct UredoApp {
     recent: Vec<PathBuf>,
     language: Language,
     ssh_key: Option<PathBuf>,
+    push_new_tags: bool,
     worker: Worker,
     picker: Picker,
     ctx: egui::Context,
@@ -231,6 +249,7 @@ impl UredoApp {
             recent: persisted.recent,
             language: persisted.language,
             ssh_key: persisted.ssh_key,
+            push_new_tags: persisted.push_new_tags,
             worker,
             picker: Picker::default(),
             ctx: cc.egui_ctx.clone(),
@@ -284,6 +303,12 @@ impl UredoApp {
     }
 
     fn submit(&mut self, op: Op) {
+        // Without a remote, the dialog has no such checkbox to remember.
+        if let Op::CreateTag { push, .. } = &op
+            && self.tab().is_some_and(|t| !t.snap.remotes.is_empty())
+        {
+            self.push_new_tags = push.is_some();
+        }
         let workdir = match &op {
             Op::Clone { dest, .. } => dest.parent().map(Path::to_path_buf),
             Op::Init(path) => Some(path.clone()),
@@ -298,7 +323,35 @@ impl UredoApp {
         }
     }
 
+    /// Reads the tags of the default remote again, to tell which local ones
+    /// are not pushed yet.
+    fn list_remote_tags(&mut self, workdir: &Path) {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.repo.workdir() == workdir) else {
+            return;
+        };
+        let remote = ui::push::default_remote(&tab.snap.remotes, None);
+        match remote.filter(|_| !tab.snap.tags.is_empty()) {
+            Some(remote) => {
+                let op = Op::ListRemoteTags { remote };
+                self.busy_label = op.label();
+                self.worker.submit(workdir.to_path_buf(), op);
+            }
+            None => tab.remote_tags = None,
+        }
+    }
+
     fn handle_result(&mut self, res: OpResult) {
+        if let Some(remote) = res.tags_of {
+            // Nobody asked for it: a failure only means "unknown".
+            if let Some(tab) = self
+                .tabs
+                .iter_mut()
+                .find(|t| t.repo.workdir() == res.workdir)
+            {
+                tab.remote_tags = res.success.then(|| RemoteTags::parse(remote, &res.output));
+            }
+            return;
+        }
         if res.was_test {
             let text = if res.success {
                 t!("settings.connection_ok").into_owned()
@@ -335,6 +388,9 @@ impl UredoApp {
             }
         }
         if res.success {
+            if res.syncs_tags {
+                self.list_remote_tags(&res.workdir);
+            }
             let last = res.output.lines().last().unwrap_or("").trim();
             let done = res.label.trim_end_matches('…');
             self.message = Some((
@@ -373,6 +429,12 @@ impl UredoApp {
         match action {
             Action::Git(op) => self.submit(op),
             Action::Dialog(d) => self.dialog = Some(d),
+            Action::NewTag(at) => {
+                let push = self.push_new_tags;
+                if let Some(t) = self.tab() {
+                    self.dialog = Some(Dialog::create_tag(at, &t.snap.remotes, push));
+                }
+            }
             Action::Refresh => {
                 if let Some(Err(e)) = self.tab().map(RepoTab::refresh) {
                     self.error(&t!("error.refresh"), format!("{e:#}"));
@@ -664,6 +726,7 @@ impl eframe::App for UredoApp {
             active: self.active,
             language: self.language,
             ssh_key: self.ssh_key.clone(),
+            push_new_tags: self.push_new_tags,
         };
         eframe::set_value(storage, STORAGE_KEY, &persisted);
     }

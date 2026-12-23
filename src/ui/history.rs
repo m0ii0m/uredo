@@ -6,9 +6,9 @@ use egui_extras::{Column, TableBuilder};
 use rust_i18n::t;
 
 use crate::app::{Action, RepoTab};
-use crate::git::{CommitInfo, Op, ResetMode};
+use crate::git::{CommitInfo, Op, RefKind, ResetMode};
 use crate::graph::{GraphRow, Pos};
-use crate::ui::{Dialog, diff, widgets};
+use crate::ui::{Dialog, diff, tags, widgets};
 
 const ROW_H: f32 = 22.0;
 const LANE_W: f32 = 14.0;
@@ -112,7 +112,17 @@ fn table(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
                 row.col(|ui| paint_graph(ui, &tab.graph[i], c, tab.snap.head_oid == Some(c.id)));
                 row.col(|ui| {
                     for r in &c.refs {
-                        widgets::ref_badge(ui, r);
+                        let badge = widgets::ref_badge(ui, r);
+                        // Tags have their own menu, on top of the commit's one.
+                        if r.kind == RefKind::Tag {
+                            let badge = badge.interact(Sense::click());
+                            if badge.clicked() {
+                                actions.push(Action::SelectCommit(c.id));
+                            }
+                            badge.context_menu(|ui| {
+                                tags::tag_menu(ui, &tab.snap, &r.name, actions);
+                            });
+                        }
                     }
                     ui.add(egui::Label::new(&c.summary).truncate().selectable(false));
                 });
@@ -200,11 +210,7 @@ fn commit_menu(ui: &mut Ui, c: &CommitInfo, head: &str, actions: &mut Vec<Action
         actions.push(Action::Dialog(Dialog::create_branch(Some(id.clone()))));
     }
     if ui.button(t!("history.new_tag")).clicked() {
-        actions.push(Action::Dialog(Dialog::CreateTag {
-            at: id.clone(),
-            name: String::new(),
-            message: String::new(),
-        }));
+        actions.push(Action::NewTag(id.clone()));
     }
     ui.separator();
     if ui.button(t!("history.merge_into", head = head)).clicked() {
