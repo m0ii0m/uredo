@@ -47,6 +47,9 @@ fn answer(question: &str) -> Option<String> {
             None => return Some(saved),
         }
     }
+    if std::env::var_os(ssh::QUIET_ENV).is_some() {
+        return None;
+    }
     ask(question, prompt, refused)
 }
 

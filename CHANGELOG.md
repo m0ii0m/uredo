@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Tags**: push a tag from its right-click menu (sidebar and history labels) or right after
+  creating it, push all tags and create a tag on the current commit from the TAGS section menu,
+  and delete a tag on the remote along with the local one
+- Tags not pushed yet are shown in italics with an arrow; this is checked after each fetch or push
+- **Remote branches**: delete a branch on the server from its right-click menu, or its upstream
+  when deleting a local branch
+
+### Fixed
+
+- Branches of a remote whose name contains a slash are listed under that remote
+
 ## [0.4.0] - 2026-12-10
 
 ### Added

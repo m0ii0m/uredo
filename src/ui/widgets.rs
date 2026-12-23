@@ -20,7 +20,7 @@ pub fn lane_color(lane: usize) -> Color32 {
     LANE_COLORS[lane % LANE_COLORS.len()]
 }
 
-pub fn ref_badge(ui: &mut Ui, r: &RefLabel) {
+pub fn ref_badge(ui: &mut Ui, r: &RefLabel) -> egui::Response {
     let (fill, icon) = match r.kind {
         RefKind::Head => (Color32::from_rgb(0xc0, 0x39, 0x2b), ""),
         RefKind::LocalBranch => (Color32::from_rgb(0x2e, 0x8b, 0x57), "⎇ "),
@@ -38,8 +38,9 @@ pub fn ref_badge(ui: &mut Ui, r: &RefLabel) {
         .corner_radius(CornerRadius::same(3))
         .inner_margin(egui::Margin::symmetric(4, 0))
         .show(ui, |ui| {
-            ui.label(text);
-        });
+            ui.add(egui::Label::new(text).selectable(false));
+        })
+        .response
 }
 
 pub fn state_color(state: FileState) -> Color32 {

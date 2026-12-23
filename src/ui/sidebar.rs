@@ -4,9 +4,9 @@ use eframe::egui::{self, RichText, Ui};
 use rust_i18n::t;
 
 use crate::app::{Action, RepoTab, View};
-use crate::git::{BranchInfo, Op};
-use crate::ui::Dialog;
+use crate::git::{BranchInfo, Op, split_remote_branch};
 use crate::ui::push::PushDialog;
+use crate::ui::{Dialog, tags};
 
 pub fn show(ui: &mut Ui, tab: &RepoTab, actions: &mut Vec<Action>) {
     egui::ScrollArea::vertical()
@@ -51,28 +51,27 @@ pub fn show(ui: &mut Ui, tab: &RepoTab, actions: &mut Vec<Action>) {
             egui::CollapsingHeader::new(RichText::new(t!("sidebar.tags")).small().strong())
                 .default_open(false)
                 .show(ui, |ui| {
+                    if tab.snap.tags.is_empty() {
+                        ui.weak(t!("tags.none"));
+                    }
                     for (name, id) in &tab.snap.tags {
-                        let r = ui.selectable_label(
-                            tab.selected_commit == Some(*id),
-                            format!("🏷 {name}"),
-                        );
+                        let missing_on = tab.tag_missing_on(name);
+                        let text = match missing_on {
+                            Some(_) => RichText::new(format!("🏷 {name}  ↑")).italics(),
+                            None => RichText::new(format!("🏷 {name}")),
+                        };
+                        let mut r = ui.selectable_label(tab.selected_commit == Some(*id), text);
+                        if let Some(remote) = missing_on {
+                            r = r.on_hover_text(t!("tags.not_pushed", remote = remote));
+                        }
                         if r.clicked() {
                             actions.push(Action::SelectCommit(*id));
                         }
-                        r.context_menu(|ui| {
-                            if ui.button(t!("common.checkout")).clicked() {
-                                actions.push(Action::Git(Op::CheckoutCommit(name.clone())));
-                            }
-                            if ui.button(t!("sidebar.delete_tag")).clicked() {
-                                actions.push(Action::Dialog(Dialog::confirm(
-                                    &t!("confirm.delete_tag_title"),
-                                    &t!("confirm.delete_tag_text", name = name),
-                                    Op::DeleteTag(name.clone()),
-                                )));
-                            }
-                        });
+                        r.context_menu(|ui| tags::tag_menu(ui, &tab.snap, name, actions));
                     }
-                });
+                })
+                .header_response
+                .context_menu(|ui| tags::section_menu(ui, &tab.snap, actions));
 
             egui::CollapsingHeader::new(RichText::new(t!("sidebar.stashes")).small().strong())
                 .default_open(true)
@@ -183,10 +182,10 @@ fn local_branch(ui: &mut Ui, tab: &RepoTab, b: &BranchInfo, actions: &mut Vec<Ac
         if !b.is_head {
             ui.separator();
             if ui.button(t!("common.delete_ellipsis")).clicked() {
-                actions.push(Action::Dialog(Dialog::DeleteBranch {
-                    name: b.name.clone(),
-                    force: false,
-                }));
+                actions.push(Action::Dialog(Dialog::delete_branch(
+                    b,
+                    tab.repo.merged_into_head(b),
+                )));
             }
         }
     });
@@ -197,24 +196,24 @@ fn remotes(ui: &mut Ui, tab: &RepoTab, actions: &mut Vec<Action>) {
         ui.weak(t!("sidebar.no_remotes"));
         return;
     }
-    let mut by_remote: BTreeMap<&str, Vec<&BranchInfo>> = BTreeMap::new();
+    // Remote → its branches, with their name on that remote.
+    let mut by_remote: BTreeMap<&str, Vec<(&str, &BranchInfo)>> = BTreeMap::new();
     for r in &tab.snap.remotes {
         by_remote.entry(r.as_str()).or_default();
     }
     for b in &tab.snap.remote_branches {
-        let remote = b.name.split('/').next().unwrap_or("");
-        by_remote.entry(remote).or_default().push(b);
+        // Fall back to the first slash for the branches of a removed remote.
+        let (remote, short) = split_remote_branch(&b.name, &tab.snap.remotes)
+            .or_else(|| b.name.split_once('/'))
+            .unwrap_or(("", &b.name));
+        by_remote.entry(remote).or_default().push((short, b));
     }
     for (remote, branches) in by_remote {
         egui::CollapsingHeader::new(format!("☁ {remote}"))
             .id_salt(("remote", remote))
             .default_open(true)
             .show(ui, |ui| {
-                for b in branches {
-                    let short = b
-                        .name
-                        .strip_prefix(&format!("{remote}/"))
-                        .unwrap_or(&b.name);
+                for (short, b) in branches {
                     let selected = b.target.is_some() && tab.selected_commit == b.target;
                     let r = ui.selectable_label(selected, short);
                     let local_exists = tab.snap.local_branches.iter().any(|l| l.name == short);
@@ -239,6 +238,26 @@ fn remotes(ui: &mut Ui, tab: &RepoTab, actions: &mut Vec<Action>) {
                         }
                         if ui.button(t!("common.copy_name")).clicked() {
                             ui.ctx().copy_text(b.name.clone());
+                        }
+                        if tab.snap.remotes.iter().any(|r| r == remote) {
+                            ui.separator();
+                            if ui
+                                .button(t!("sidebar.delete_named", name = b.name))
+                                .clicked()
+                            {
+                                actions.push(Action::Dialog(Dialog::confirm(
+                                    &t!("confirm.delete_remote_branch_title"),
+                                    &t!(
+                                        "confirm.delete_remote_branch_text",
+                                        branch = short,
+                                        remote = remote
+                                    ),
+                                    Op::DeleteRemoteBranch {
+                                        remote: remote.to_owned(),
+                                        branch: short.to_owned(),
+                                    },
+                                )));
+                            }
                         }
                     });
                 }

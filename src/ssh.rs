@@ -13,6 +13,8 @@ pub const LANG_ENV: &str = "UREDO_LANG";
 /// Folder private to one git invocation, used to notice that ssh asks
 /// again for a passphrase that came from the keyring.
 pub const STATE_ENV: &str = "UREDO_ASKPASS_STATE";
+/// Answer from the keyring only: never open the askpass window.
+pub const QUIET_ENV: &str = "UREDO_ASKPASS_QUIET";
 
 const KEYRING_SERVICE: &str = "uredo";
 
@@ -108,7 +110,8 @@ pub fn keyring_marker(key: &str) -> Option<PathBuf> {
 
 /// Prepares a git invocation: no controlling terminal, so that ssh can
 /// never block on `/dev/tty`, and uredo as the askpass helper of ssh and git.
-pub fn configure(cmd: &mut Command, ssh_key: Option<&Path>, state_dir: &Path) {
+/// `quiet`: fail rather than ask the user something.
+pub fn configure(cmd: &mut Command, ssh_key: Option<&Path>, state_dir: &Path, quiet: bool) {
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("uredo"));
     cmd.env(ASKPASS_ENV, "1")
         .env(LANG_ENV, &*rust_i18n::locale())
@@ -117,6 +120,9 @@ pub fn configure(cmd: &mut Command, ssh_key: Option<&Path>, state_dir: &Path) {
         // OpenSSH ≥ 8.4: use askpass even without a display.
         .env("SSH_ASKPASS_REQUIRE", "force")
         .env("GIT_ASKPASS", &exe);
+    if quiet {
+        cmd.env(QUIET_ENV, "1");
+    }
     if let Some(key) = ssh_key {
         cmd.env("GIT_SSH_COMMAND", ssh_command(key));
     }

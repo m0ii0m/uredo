@@ -1,5 +1,6 @@
 //! Write operations, executed with the `git` binary on a background thread.
 
+use std::collections::HashSet;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -42,13 +43,34 @@ pub enum Op {
     DeleteBranch {
         name: String,
         force: bool,
+        /// `(remote, branch)` to delete on the server too.
+        upstream: Option<(String, String)>,
+    },
+    /// Deletes a branch on the server, and its remote-tracking branch.
+    DeleteRemoteBranch {
+        remote: String,
+        branch: String,
     },
     CreateTag {
         name: String,
         at: String,
         message: Option<String>,
+        /// Remote to push the new tag to.
+        push: Option<String>,
     },
-    DeleteTag(String),
+    PushTag {
+        remote: String,
+        name: String,
+    },
+    DeleteTag {
+        name: String,
+        /// Remote to delete the tag from too.
+        remote: Option<String>,
+    },
+    /// Reads the tags of a remote, without ever asking a question.
+    ListRemoteTags {
+        remote: String,
+    },
     Merge(String),
     Rebase(String),
     CherryPick(String),
@@ -145,6 +167,26 @@ impl PushSpec {
     }
 }
 
+/// The tags known to exist on a remote.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteTags {
+    pub remote: String,
+    pub names: HashSet<String>,
+}
+
+impl RemoteTags {
+    /// Reads the output of `git ls-remote --tags --refs`, skipping any
+    /// other line (server banners…).
+    pub fn parse(remote: String, output: &str) -> Self {
+        let names = output
+            .lines()
+            .filter_map(|l| l.split_once('\t')?.1.strip_prefix("refs/tags/"))
+            .map(str::to_owned)
+            .collect();
+        Self { remote, names }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResetMode {
     Soft,
@@ -175,7 +217,12 @@ impl Op {
             Op::CreateBranch { name, .. } => t!("op.create_branch", name = name),
             Op::DeleteBranch { name, .. } => t!("op.delete_branch", name = name),
             Op::CreateTag { name, .. } => t!("op.create_tag", name = name),
-            Op::DeleteTag(name) => t!("op.delete_tag", name = name),
+            Op::DeleteRemoteBranch { remote, branch } => {
+                t!("op.delete_branch", name = format!("{remote}/{branch}"))
+            }
+            Op::PushTag { remote, name } => t!("op.push_tag", name = name, remote = remote),
+            Op::DeleteTag { name, .. } => t!("op.delete_tag", name = name),
+            Op::ListRemoteTags { remote } => t!("op.list_remote_tags", remote = remote),
             Op::Merge(b) => t!("op.merge", name = b),
             Op::Rebase(b) => t!("op.rebase", name = b),
             Op::CherryPick(c) => t!("op.cherry_pick", name = short(c)),
@@ -207,6 +254,13 @@ impl Op {
             v.push("--".into());
             v.extend(paths.iter().cloned());
             v
+        }
+        // Full ref names: a tag and a branch may share the same name.
+        fn push_tag(remote: &str, name: &str) -> Vec<String> {
+            c(&["push", remote, &format!("refs/tags/{name}")])
+        }
+        fn delete_remote_ref(remote: &str, refname: &str) -> Vec<String> {
+            c(&["push", remote, "--delete", refname])
         }
         let one = |args: Vec<String>| vec![(args, None)];
         match self {
@@ -253,14 +307,50 @@ impl Op {
                 }
                 one(args)
             }
-            Op::DeleteBranch { name, force } => {
-                one(c(&["branch", if *force { "-D" } else { "-d" }, name]))
+            Op::DeleteBranch {
+                name,
+                force,
+                upstream,
+            } => {
+                // Local first: git may refuse, and the server must then keep its branch.
+                let mut cmds = one(c(&["branch", if *force { "-D" } else { "-d" }, name]));
+                if let Some((remote, branch)) = upstream {
+                    let refname = format!("refs/heads/{branch}");
+                    cmds.push((delete_remote_ref(remote, &refname), None));
+                }
+                cmds
             }
-            Op::CreateTag { name, at, message } => match message {
-                Some(m) => vec![(c(&["tag", "-a", name, at, "-F", "-"]), Some(m.clone()))],
-                None => one(c(&["tag", name, at])),
-            },
-            Op::DeleteTag(name) => one(c(&["tag", "-d", name])),
+            Op::DeleteRemoteBranch { remote, branch } => {
+                one(delete_remote_ref(remote, &format!("refs/heads/{branch}")))
+            }
+            Op::CreateTag {
+                name,
+                at,
+                message,
+                push,
+            } => {
+                let mut cmds = match message {
+                    Some(m) => vec![(c(&["tag", "-a", name, at, "-F", "-"]), Some(m.clone()))],
+                    None => one(c(&["tag", name, at])),
+                };
+                if let Some(remote) = push {
+                    cmds.push((push_tag(remote, name), None));
+                }
+                cmds
+            }
+            Op::PushTag { remote, name } => one(push_tag(remote, name)),
+            Op::DeleteTag { name, remote } => {
+                // Server first: if it cannot be reached, the local tag is
+                // still there to try again.
+                let mut cmds = Vec::new();
+                if let Some(remote) = remote {
+                    let refname = format!("refs/tags/{name}");
+                    cmds.push((delete_remote_ref(remote, &refname), None));
+                }
+                cmds.push((c(&["tag", "-d", name]), None));
+                cmds
+            }
+            Op::ListRemoteTags { remote } => one(c(&["ls-remote", "--tags", "--refs", remote])),
             Op::Merge(b) => one(c(&["merge", "--no-edit", b])),
             Op::Rebase(b) => one(c(&["rebase", b])),
             Op::CherryPick(id) => one(c(&["cherry-pick", id])),
@@ -297,6 +387,21 @@ impl Op {
             Op::TestConnection => one(c(&["ls-remote", "--heads"])),
         }
     }
+
+    /// Whether the tags of the remote are worth reading again afterwards.
+    fn syncs_tags(&self) -> bool {
+        matches!(
+            self,
+            Op::Fetch
+                | Op::Push(_)
+                | Op::PushTag { .. }
+                | Op::CreateTag { push: Some(_), .. }
+                | Op::DeleteTag {
+                    remote: Some(_),
+                    ..
+                }
+        )
+    }
 }
 
 fn short(id: &str) -> &str {
@@ -317,6 +422,10 @@ pub struct OpResult {
     pub was_commit: bool,
     /// Result of `Op::TestConnection`, shown in the settings dialog.
     pub was_test: bool,
+    /// The operation contacted a remote in a way that may change its tags.
+    pub syncs_tags: bool,
+    /// Remote whose tags are listed in `output` (`Op::ListRemoteTags`).
+    pub tags_of: Option<String>,
 }
 
 struct Job {
@@ -386,12 +495,15 @@ impl Worker {
 fn run(job: &Job) -> OpResult {
     let mut output = String::new();
     let mut success = true;
+    // Runs on its own after a fetch or a push: it must not open a window.
+    let quiet = matches!(job.op, Op::ListRemoteTags { .. });
     for (args, stdin) in job.op.commands() {
         match run_git(
             &job.workdir,
             &args,
             stdin.as_deref(),
             job.ssh_key.as_deref(),
+            quiet,
         ) {
             Ok((ok, out)) => {
                 output.push_str(&out);
@@ -419,6 +531,11 @@ fn run(job: &Job) -> OpResult {
         output: output.trim().to_owned(),
         was_commit: matches!(job.op, Op::Commit { .. }),
         was_test: matches!(job.op, Op::TestConnection),
+        syncs_tags: job.op.syncs_tags(),
+        tags_of: match &job.op {
+            Op::ListRemoteTags { remote } => Some(remote.clone()),
+            _ => None,
+        },
     }
 }
 
@@ -427,6 +544,7 @@ fn run_git(
     args: &[String],
     stdin: Option<&str>,
     ssh_key: Option<&Path>,
+    quiet: bool,
 ) -> std::io::Result<(bool, String)> {
     static RUNS: AtomicUsize = AtomicUsize::new(0);
     let state_dir = std::env::temp_dir().join(format!(
@@ -435,7 +553,7 @@ fn run_git(
         RUNS.fetch_add(1, Ordering::Relaxed)
     ));
     let mut cmd = Command::new("git");
-    crate::ssh::configure(&mut cmd, ssh_key, &state_dir);
+    crate::ssh::configure(&mut cmd, ssh_key, &state_dir, quiet);
     let result = spawn_git(cmd, workdir, args, stdin);
     let _ = std::fs::remove_dir_all(&state_dir);
     result
@@ -494,7 +612,7 @@ mod tests {
         exec(&dir, Op::Init(dir.clone()));
         for (k, v) in [("user.name", "Test"), ("user.email", "t@example.org")] {
             let args = ["config", k, v].map(String::from);
-            assert!(run_git(&dir, &args, None, None).unwrap().0);
+            assert!(run_git(&dir, &args, None, None, false).unwrap().0);
         }
 
         std::fs::write(dir.join("a.txt"), "one\n").unwrap();
@@ -643,7 +761,7 @@ mod tests {
 
     fn git(dir: &Path, args: &[&str]) -> String {
         let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
-        let (ok, out) = run_git(dir, &args, None, None).unwrap();
+        let (ok, out) = run_git(dir, &args, None, None, false).unwrap();
         assert!(ok, "git {}: {out}", args.join(" "));
         out
     }
@@ -697,6 +815,7 @@ mod tests {
             &["config".into(), "branch.feature.merge".into()],
             None,
             None,
+            false,
         )
         .unwrap();
         assert!(!ok, "feature must not track anything");
@@ -731,5 +850,177 @@ mod tests {
         assert_eq!(repo.compare_with_remote(head, "origin", "nope"), None);
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A bare "server" and a work tree with one commit on `main`, pushed.
+    fn cloned_repository(name: &str) -> (PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!("uredo-{name}-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("work");
+        std::fs::create_dir_all(&dir).unwrap();
+        git(&root, &["init", "-q", "--bare", "-b", "main", "server.git"]);
+        git(&dir, &["init", "-q", "-b", "main"]);
+        git(&dir, &["config", "user.name", "Test"]);
+        git(&dir, &["config", "user.email", "t@example.org"]);
+        let bare = root.join("server.git");
+        git(&dir, &["remote", "add", "origin", &bare.to_string_lossy()]);
+        commit_file(&dir, "one");
+        git(&dir, &["push", "-q", "-u", "origin", "main"]);
+        (root, dir)
+    }
+
+    fn commit_file(dir: &Path, name: &str) {
+        std::fs::write(dir.join(name), name).unwrap();
+        git(dir, &["add", "-A"]);
+        git(dir, &["commit", "-q", "-m", name]);
+    }
+
+    fn remote_tags(dir: &Path) -> Vec<String> {
+        let res = run(&Job {
+            workdir: dir.to_path_buf(),
+            op: Op::ListRemoteTags {
+                remote: "origin".into(),
+            },
+            ssh_key: None,
+        });
+        assert!(res.success, "{}", res.output);
+        let tags = RemoteTags::parse(res.tags_of.unwrap(), &res.output);
+        let mut names: Vec<String> = tags.names.into_iter().collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn tags_are_pushed_and_deleted_on_the_remote() {
+        let (root, dir) = cloned_repository("tags");
+        let create = |name: &str, message: Option<&str>, push: bool| Op::CreateTag {
+            name: name.into(),
+            at: "HEAD".into(),
+            message: message.map(str::to_owned),
+            push: push.then(|| "origin".to_owned()),
+        };
+        // A branch with the same name must not get in the way.
+        git(&dir, &["branch", "v1"]);
+        exec(&dir, create("v1", None, false));
+        assert!(remote_tags(&dir).is_empty());
+        exec(&dir, create("v2", Some("annotated"), true));
+        assert_eq!(remote_tags(&dir), ["v2"]);
+        exec(
+            &dir,
+            Op::PushTag {
+                remote: "origin".into(),
+                name: "v1".into(),
+            },
+        );
+        assert_eq!(remote_tags(&dir), ["v1", "v2"]);
+        assert!(!git(&dir, &["ls-remote", "--heads", "origin"]).contains("v1"));
+
+        exec(
+            &dir,
+            Op::DeleteTag {
+                name: "v1".into(),
+                remote: Some("origin".into()),
+            },
+        );
+        exec(
+            &dir,
+            Op::DeleteTag {
+                name: "v2".into(),
+                remote: None,
+            },
+        );
+        assert_eq!(remote_tags(&dir), ["v2"]);
+        assert!(git(&dir, &["tag"]).is_empty());
+
+        // An unreachable server leaves the local tag alone.
+        exec(&dir, create("v3", None, false));
+        git(&dir, &["remote", "set-url", "origin", "/nonexistent.git"]);
+        let res = run(&Job {
+            workdir: dir.clone(),
+            op: Op::DeleteTag {
+                name: "v3".into(),
+                remote: Some("origin".into()),
+            },
+            ssh_key: None,
+        });
+        assert!(!res.success);
+        assert_eq!(git(&dir, &["tag"]).trim(), "v3");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn branches_are_deleted_on_the_remote() {
+        let (root, dir) = cloned_repository("branches");
+        for name in ["alone", "both", "unmerged"] {
+            git(&dir, &["switch", "-q", "-c", name, "main"]);
+            if name == "unmerged" {
+                commit_file(&dir, "two");
+            }
+            git(&dir, &["push", "-q", "-u", "origin", name]);
+        }
+        git(&dir, &["switch", "-q", "main"]);
+        // Same name as a branch: only the branch must go.
+        git(&dir, &["tag", "alone"]);
+        git(&dir, &["push", "-q", "origin", "refs/tags/alone"]);
+
+        let mut repo = Repo::open(&dir).unwrap();
+        let snap = repo.snapshot().unwrap();
+        let merged = |name: &str| {
+            let b = snap.local_branches.iter().find(|b| b.name == name);
+            repo.merged_into_head(b.unwrap())
+        };
+        assert!(merged("both"));
+        assert!(!merged("unmerged"));
+
+        exec(
+            &dir,
+            Op::DeleteRemoteBranch {
+                remote: "origin".into(),
+                branch: "alone".into(),
+            },
+        );
+        exec(
+            &dir,
+            Op::DeleteBranch {
+                name: "both".into(),
+                force: false,
+                upstream: Some(("origin".into(), "both".into())),
+            },
+        );
+        let heads = git(&dir, &["ls-remote", "--heads", "origin"]);
+        assert!(!heads.contains("alone"), "{heads}");
+        assert!(!heads.contains("both"), "{heads}");
+        assert!(heads.contains("refs/heads/unmerged"), "{heads}");
+        assert_eq!(remote_tags(&dir), ["alone"]);
+
+        let snap = repo.snapshot().unwrap();
+        let names = |l: &[crate::git::BranchInfo]| -> Vec<String> {
+            l.iter().map(|b| b.name.clone()).collect()
+        };
+        assert_eq!(names(&snap.local_branches), ["alone", "main", "unmerged"]);
+        assert_eq!(
+            names(&snap.remote_branches),
+            ["origin/main", "origin/unmerged"]
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn remote_tags_skip_other_lines() {
+        let out = "Welcome to the server\n\
+                   1111\trefs/tags/v1.0\n\
+                   2222\trefs/tags/release/2\n\
+                   3333\trefs/heads/main\n";
+        let tags = RemoteTags::parse("origin".into(), out);
+        assert_eq!(tags.remote, "origin");
+        assert_eq!(
+            tags.names,
+            ["v1.0", "release/2"]
+                .map(String::from)
+                .into_iter()
+                .collect()
+        );
     }
 }
