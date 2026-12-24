@@ -27,6 +27,8 @@ cargo deny check licenses                    # dependency license allow-list (de
 
 **Views.** `RepoTab.view` switches between `ui::status` (working copy + commit box) and `ui::history` (commit table + details). Views nest `egui::Panel`s inside the central panel; side/bottom panels must be shown before the remaining content. `ui::dialogs::Dialog` is an enum of modal dialogs; `show` returns `false` when it should close. Destructive ops go through `Dialog::confirm`.
 
+**Branch flow (`src/git/flow.rs`, `src/git/forge.rs`, `src/ui/flow.rs`).** Settings live in the repository configuration (`gitflow.*`, `uredo.*`) and are part of the `Snapshot`. The specs in `flow.rs` build the git commands of each way to finish a branch (local merge, pull request, clean-up) as pure, unit-tested functions. They delete with `-D`, so callers must have merged the branch or checked `Repo::contains_changes`, which also recognizes squash merges.
+
 **Commit graph (`src/graph.rs`).** Pure function `layout(&[CommitInfo]) -> Vec<GraphRow>` over topologically sorted commits. Lanes never move sideways; a merge whose first parent is awaited by a lane further right pulls it left so first-parent chains stay straight. Unit tested — add a test for any change.
 
 **Persistence.** eframe stores `Persisted` (recent repos, open tabs, active tab) under key `"uredo"` in `~/.local/share/uredo/app.ron`, alongside egui's own UI state.

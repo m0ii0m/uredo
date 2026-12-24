@@ -10,6 +10,7 @@ use std::thread;
 
 use rust_i18n::t;
 
+use super::flow::{CleanUpSpec, FinishSpec, PullRequestSpec, base_key};
 use super::repo::Ongoing;
 
 /// A write operation requested by the UI.
@@ -39,7 +40,17 @@ pub enum Op {
         name: String,
         at: Option<String>,
         checkout: bool,
+        /// Branch to go back to once finished, remembered in the configuration.
+        base: Option<String>,
     },
+    /// Merge a branch into its base and clean up.
+    FinishBranch(FinishSpec),
+    /// Delete a branch whose pull request is merged.
+    CleanUpBranch(CleanUpSpec),
+    /// Push a branch, then open the page creating its pull request.
+    CreatePullRequest(PullRequestSpec),
+    /// Set keys of the repository configuration.
+    SetConfig(Vec<(String, String)>),
     DeleteBranch {
         name: String,
         force: bool,
@@ -215,6 +226,10 @@ impl Op {
             Op::Checkout(b) | Op::CheckoutRemote(b) => t!("op.checkout", name = b),
             Op::CheckoutCommit(c) => t!("op.checkout", name = short(c)),
             Op::CreateBranch { name, .. } => t!("op.create_branch", name = name),
+            Op::FinishBranch(s) => t!("op.finish_branch", name = s.branch),
+            Op::CleanUpBranch(s) => t!("op.clean_up_branch", name = s.delete.branch),
+            Op::CreatePullRequest(s) => t!("op.create_pull_request", name = s.branch),
+            Op::SetConfig(_) => t!("op.set_config"),
             Op::DeleteBranch { name, .. } => t!("op.delete_branch", name = name),
             Op::CreateTag { name, .. } => t!("op.create_tag", name = name),
             Op::DeleteRemoteBranch { remote, branch } => {
@@ -263,6 +278,7 @@ impl Op {
             c(&["push", remote, "--delete", refname])
         }
         let one = |args: Vec<String>| vec![(args, None)];
+        let all = |cmds: Vec<Vec<String>>| cmds.into_iter().map(|a| (a, None)).collect();
         match self {
             Op::Stage(paths) => one(with_paths(&["add", "-A"], paths)),
             Op::StageAll => one(c(&["add", "-A"])),
@@ -296,7 +312,12 @@ impl Op {
             Op::Checkout(b) => one(c(&["switch", b])),
             Op::CheckoutRemote(r) => one(c(&["switch", "--track", r])),
             Op::CheckoutCommit(id) => one(c(&["switch", "--detach", id])),
-            Op::CreateBranch { name, at, checkout } => {
+            Op::CreateBranch {
+                name,
+                at,
+                checkout,
+                base,
+            } => {
                 let mut args = if *checkout {
                     c(&["switch", "-c", name])
                 } else {
@@ -305,7 +326,17 @@ impl Op {
                 if let Some(at) = at {
                     args.push(at.clone());
                 }
-                one(args)
+                let mut cmds = one(args);
+                if let Some(base) = base {
+                    cmds.push((c(&["config", &base_key(name), base]), None));
+                }
+                cmds
+            }
+            Op::FinishBranch(spec) => all(spec.commands()),
+            Op::CleanUpBranch(spec) => all(spec.commands()),
+            Op::CreatePullRequest(spec) => all(spec.commands()),
+            Op::SetConfig(entries) => {
+                all(entries.iter().map(|(k, v)| c(&["config", k, v])).collect())
             }
             Op::DeleteBranch {
                 name,
@@ -374,7 +405,7 @@ impl Op {
             Op::StashDrop(i) => one(c(&["stash", "drop", &format!("stash@{{{i}}}")])),
             Op::Fetch => one(c(&["fetch", "--all", "--prune", "--tags"])),
             Op::Pull => one(c(&["pull", "--no-edit"])),
-            Op::Push(spec) => spec.commands().into_iter().map(|a| (a, None)).collect(),
+            Op::Push(spec) => all(spec.commands()),
             Op::Abort(o) => one(c(&[o.command().unwrap_or("merge"), "--abort"])),
             Op::Continue(o) => one(c(&[o.command().unwrap_or("merge"), "--continue"])),
             Op::Clone { url, dest } => one(vec![
@@ -390,6 +421,9 @@ impl Op {
 
     /// Whether the tags of the remote are worth reading again afterwards.
     fn syncs_tags(&self) -> bool {
+        if let Op::FinishBranch(spec) = self {
+            return spec.pushes_tag();
+        }
         matches!(
             self,
             Op::Fetch
@@ -426,6 +460,8 @@ pub struct OpResult {
     pub syncs_tags: bool,
     /// Remote whose tags are listed in `output` (`Op::ListRemoteTags`).
     pub tags_of: Option<String>,
+    /// Web page to open once the operation succeeded.
+    pub open_url: Option<String>,
 }
 
 struct Job {
@@ -534,6 +570,10 @@ fn run(job: &Job) -> OpResult {
         syncs_tags: job.op.syncs_tags(),
         tags_of: match &job.op {
             Op::ListRemoteTags { remote } => Some(remote.clone()),
+            _ => None,
+        },
+        open_url: match &job.op {
+            Op::CreatePullRequest(spec) => Some(spec.url.clone()),
             _ => None,
         },
     }
@@ -646,6 +686,7 @@ mod tests {
                 name: "feature".into(),
                 at: None,
                 checkout: true,
+                base: None,
             },
         );
         assert_eq!(repo.snapshot().unwrap().head.as_deref(), Some("feature"));
@@ -1022,5 +1063,161 @@ mod tests {
                 .into_iter()
                 .collect()
         );
+    }
+
+    use crate::git::flow::{Deletion, Target};
+
+    fn target(name: &str, update: bool, push: bool) -> Target {
+        Target {
+            name: name.into(),
+            update,
+            push: push.then(|| ("origin".into(), name.into())),
+        }
+    }
+
+    fn deletion(branch: &str, remote: bool) -> Deletion {
+        Deletion {
+            branch: branch.into(),
+            remote: remote.then(|| ("origin".into(), branch.into())),
+            has_base: true,
+        }
+    }
+
+    fn start(dir: &Path, name: &str, base: &str) {
+        exec(
+            dir,
+            Op::CreateBranch {
+                name: name.into(),
+                at: Some(base.into()),
+                checkout: true,
+                base: Some(base.into()),
+            },
+        );
+    }
+
+    #[test]
+    fn features_are_merged_into_their_base() {
+        let (root, dir) = cloned_repository("finish");
+        git(&dir, &["switch", "-q", "-c", "develop"]);
+        git(&dir, &["push", "-q", "-u", "origin", "develop"]);
+        start(&dir, "feature/x", "develop");
+        commit_file(&dir, "two");
+        git(&dir, &["push", "-q", "-u", "origin", "feature/x"]);
+        // Not pushed: `git branch -d` would refuse this branch.
+        commit_file(&dir, "three");
+
+        let mut repo = Repo::open(&dir).unwrap();
+        let snap = repo.snapshot().unwrap();
+        assert_eq!(snap.flow.develop, "develop");
+        let x = |s: &crate::git::Snapshot| {
+            let b = s.local_branches.iter().find(|b| b.name == "feature/x");
+            b.cloned()
+        };
+        assert_eq!(x(&snap).unwrap().base.as_deref(), Some("develop"));
+
+        let finish = Op::FinishBranch(FinishSpec {
+            branch: "feature/x".into(),
+            targets: vec![target("develop", true, true)],
+            no_ff: true,
+            tag: None,
+            delete: Some(deletion("feature/x", true)),
+        });
+        exec(&dir, finish);
+        let snap = repo.snapshot().unwrap();
+        assert_eq!(snap.head.as_deref(), Some("develop"));
+        assert_eq!(snap.commits[0].parents.len(), 2);
+        assert!(x(&snap).is_none());
+        let heads = git(&dir, &["ls-remote", "--heads", "origin"]);
+        assert!(!heads.contains("feature/x"), "{heads}");
+        assert!(heads.contains(&snap.head_oid.unwrap().to_string()));
+        let config = git(&dir, &["config", "--list", "--local"]);
+        assert!(!config.contains("gitflow.branch.feature/x"), "{config}");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_conflict_keeps_the_branch() {
+        let (root, dir) = cloned_repository("conflict");
+        start(&dir, "feature/x", "main");
+        std::fs::write(dir.join("one"), "theirs").unwrap();
+        git(&dir, &["commit", "-q", "-am", "theirs"]);
+        git(&dir, &["switch", "-q", "main"]);
+        std::fs::write(dir.join("one"), "ours").unwrap();
+        git(&dir, &["commit", "-q", "-am", "ours"]);
+        let res = run(&Job {
+            workdir: dir.clone(),
+            op: Op::FinishBranch(FinishSpec {
+                branch: "feature/x".into(),
+                targets: vec![target("main", false, false)],
+                no_ff: true,
+                tag: None,
+                delete: Some(deletion("feature/x", false)),
+            }),
+            ssh_key: None,
+        });
+        assert!(!res.success);
+        let mut repo = Repo::open(&dir).unwrap();
+        let snap = repo.snapshot().unwrap();
+        assert_eq!(snap.ongoing, Some(Ongoing::Merge));
+        assert!(snap.local_branches.iter().any(|b| b.name == "feature/x"));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn squashed_pull_requests_are_recognized_and_cleaned_up() {
+        let (root, dir) = cloned_repository("squash");
+        start(&dir, "feature/x", "main");
+        commit_file(&dir, "two");
+        commit_file(&dir, "three");
+        exec(
+            &dir,
+            Op::CreatePullRequest(PullRequestSpec {
+                branch: "feature/x".into(),
+                remote: "origin".into(),
+                remote_branch: "feature/x".into(),
+                url: String::new(),
+            }),
+        );
+        let mut repo = Repo::open(&dir).unwrap();
+        let merged = |repo: &mut Repo| {
+            let snap = repo.snapshot().unwrap();
+            let tip = |list: &[crate::git::BranchInfo], name: &str| {
+                list.iter().find(|b| b.name == name).unwrap().target
+            };
+            let base = tip(&snap.remote_branches, "origin/main").unwrap();
+            let x = tip(&snap.local_branches, "feature/x").unwrap();
+            repo.contains_changes(base, x)
+        };
+        assert!(!merged(&mut repo));
+
+        // What the server does, then something else lands on main.
+        let other = root.join("other");
+        let server = root.join("server.git");
+        git(&root, &["clone", "-q", &server.to_string_lossy(), "other"]);
+        git(&other, &["config", "user.name", "Test"]);
+        git(&other, &["config", "user.email", "t@example.org"]);
+        git(&other, &["merge", "-q", "--squash", "origin/feature/x"]);
+        git(&other, &["commit", "-q", "-m", "squashed"]);
+        commit_file(&other, "four");
+        git(&other, &["push", "-q"]);
+        exec(&dir, Op::Fetch);
+        assert!(merged(&mut repo));
+
+        exec(
+            &dir,
+            Op::CleanUpBranch(CleanUpSpec {
+                base: target("main", true, false),
+                delete: deletion("feature/x", true),
+            }),
+        );
+        let snap = repo.snapshot().unwrap();
+        assert_eq!(snap.head.as_deref(), Some("main"));
+        assert_eq!(snap.commits[0].summary, "four");
+        assert_eq!(snap.local_branches.len(), 1);
+        assert_eq!(snap.remote_branches.len(), 1);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

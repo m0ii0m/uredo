@@ -3,19 +3,17 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, Align, Key, Layout, RichText, Ui};
 use rust_i18n::t;
 
+use super::flow::{self, FinishDialog, FlowSettings, NewBranch};
 use super::push::{self, PushDialog, default_remote};
 use crate::app::Action;
-use crate::git::{BranchInfo, Op, Repo};
+use crate::git::{BranchInfo, Op, Repo, Snapshot};
 use crate::picker::Pick;
 use crate::ssh;
 
 pub enum Dialog {
-    CreateBranch {
-        /// Start point (branch name or commit id); `None` means HEAD.
-        at: Option<String>,
-        name: String,
-        checkout: bool,
-    },
+    NewBranch(NewBranch),
+    Finish(Box<FinishDialog>),
+    FlowSettings(FlowSettings),
     DeleteBranch {
         name: String,
         force: bool,
@@ -146,12 +144,8 @@ impl Dialog {
         }
     }
 
-    pub fn create_branch(at: Option<String>) -> Self {
-        Dialog::CreateBranch {
-            at,
-            name: String::new(),
-            checkout: true,
-        }
+    pub fn new_branch(snap: &Snapshot, at: Option<String>) -> Self {
+        Dialog::NewBranch(NewBranch::new(snap, at, None, ""))
     }
 
     pub fn confirm(title: &str, text: &str, op: Op) -> Self {
@@ -193,7 +187,7 @@ impl Dialog {
     }
 }
 
-trait Autofocus {
+pub(super) trait Autofocus {
     fn autofocus(self);
 }
 
@@ -264,31 +258,9 @@ pub fn show(
             420.0
         });
         let choice = match dialog {
-            Dialog::CreateBranch { at, name, checkout } => {
-                ui.heading(t!("dialog.new_branch"));
-                ui.add_space(6.0);
-                if let Some(at) = at {
-                    ui.label(t!("dialog.from", start = &at[..at.len().min(40)]));
-                } else {
-                    ui.label(t!("dialog.from_head"));
-                }
-                ui.add(
-                    egui::TextEdit::singleline(name)
-                        .hint_text(t!("dialog.branch_hint"))
-                        .desired_width(f32::INFINITY),
-                )
-                .autofocus();
-                ui.checkbox(checkout, t!("dialog.switch_to_branch"));
-                let ok = buttons(ui, &t!("common.create"), valid_ref_name(name.trim()), true);
-                if ok == Choice::Ok {
-                    actions.push(Action::Git(Op::CreateBranch {
-                        name: name.trim().to_owned(),
-                        at: at.clone(),
-                        checkout: *checkout,
-                    }));
-                }
-                ok
-            }
+            Dialog::NewBranch(d) => flow::show_new_branch(ui, d, actions),
+            Dialog::Finish(d) => flow::show_finish(ui, d, repo, actions),
+            Dialog::FlowSettings(d) => flow::show_settings(ui, d, actions),
             Dialog::DeleteBranch {
                 name,
                 force,

@@ -9,6 +9,8 @@ Licensed under GPL-3.0-or-later.
 - **Working copy**: stage / unstage files (one by one or all at once), discard changes, staged and unstaged diffs
 - **Commit**: message box, amend the last commit, push right after committing, `Ctrl+Enter`
 - **Branches**: create, checkout (double-click), merge, rebase, delete, track remote branches
+- **Branch flow**: start feature / fix / hotfix / release branches, finish them with a pull request
+  (GitHub, GitLab, Gitea / Forgejo, Bitbucket) or a local merge, then clean up; `gitflow.*` settings
 - **Tags**: create, push, push all, delete locally and on the remote; tags not pushed yet stand out
 - **Commits** (right-click): checkout, create a branch or tag here, cherry-pick, revert, reset soft / mixed / hard, copy SHA
 - **Remotes**: fetch, pull, push dialog (choose branches, remote and remote branch names, tracking,
@@ -28,6 +30,7 @@ Licensed under GPL-3.0-or-later.
 |---|---|
 | `src/git/repo.rs` | Reads the repository through **libgit2** (`git2`): log, status, branches, diffs |
 | `src/git/cli.rs` | Runs write operations with the **`git`** binary on a dedicated thread |
+| `src/git/flow.rs`, `src/git/forge.rs` | Branch flow (prefixes, bases, finishing a branch) and pull request URLs |
 | `src/graph.rs` | Computes the lanes of the commit graph (unit tested) |
 | `src/app.rs` | Application state, tabs, actions, persistence |
 | `src/ui/` | **egui** views: toolbar, sidebar, history, working copy, diff, dialogs |

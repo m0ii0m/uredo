@@ -6,7 +6,7 @@ use egui_extras::{Column, TableBuilder};
 use rust_i18n::t;
 
 use crate::app::{Action, RepoTab};
-use crate::git::{CommitInfo, Op, RefKind, ResetMode};
+use crate::git::{CommitInfo, Op, RefKind, ResetMode, Snapshot};
 use crate::graph::{GraphRow, Pos};
 use crate::ui::{Dialog, diff, tags, widgets};
 
@@ -142,7 +142,7 @@ fn table(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
                 if r.clicked() {
                     actions.push(Action::SelectCommit(c.id));
                 }
-                r.context_menu(|ui| commit_menu(ui, c, &head, actions));
+                r.context_menu(|ui| commit_menu(ui, &tab.snap, c, &head, actions));
             });
         });
 }
@@ -200,14 +200,20 @@ fn paint_graph(ui: &mut Ui, row: &GraphRow, c: &CommitInfo, is_head: bool) {
     ui.allocate_exact_size(vec2(rect.width(), 0.0), Sense::hover());
 }
 
-fn commit_menu(ui: &mut Ui, c: &CommitInfo, head: &str, actions: &mut Vec<Action>) {
+fn commit_menu(
+    ui: &mut Ui,
+    snap: &Snapshot,
+    c: &CommitInfo,
+    head: &str,
+    actions: &mut Vec<Action>,
+) {
     let id = c.id.to_string();
     let short = c.short_id();
     if ui.button(t!("history.checkout_detached")).clicked() {
         actions.push(Action::Git(Op::CheckoutCommit(id.clone())));
     }
     if ui.button(t!("history.new_branch")).clicked() {
-        actions.push(Action::Dialog(Dialog::create_branch(Some(id.clone()))));
+        actions.push(Action::Dialog(Dialog::new_branch(snap, Some(id.clone()))));
     }
     if ui.button(t!("history.new_tag")).clicked() {
         actions.push(Action::NewTag(id.clone()));

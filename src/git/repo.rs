@@ -14,6 +14,8 @@ use git2::{
 };
 use rust_i18n::t;
 
+use super::flow::{FlowConfig, base_key};
+
 /// Maximum number of commits loaded in the history view.
 pub const LOG_LIMIT: usize = 5_000;
 /// Diffs larger than this many lines are truncated.
@@ -69,6 +71,8 @@ pub struct BranchInfo {
     pub ahead: usize,
     pub behind: usize,
     pub target: Option<Oid>,
+    /// Branch it was started from, if recorded. Local branches only.
+    pub base: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -216,6 +220,9 @@ pub struct Snapshot {
     pub tags: Vec<(String, Oid)>,
     pub stashes: Vec<StashInfo>,
     pub remotes: Vec<String>,
+    /// URL of each remote.
+    pub remote_urls: HashMap<String, String>,
+    pub flow: FlowConfig,
     pub commits: Vec<CommitInfo>,
     pub status: WorkdirStatus,
 }
@@ -248,12 +255,22 @@ impl Repo {
         let remote_branches = self.branches(BranchType::Remote)?;
         let tags = self.tags()?;
         let stashes = self.stashes()?;
-        let remotes = self
+        let remotes: Vec<String> = self
             .inner
             .remotes()?
             .iter()
             .filter_map(|r| r.ok().flatten().map(str::to_owned))
             .collect();
+        let remote_urls = remotes
+            .iter()
+            .filter_map(|name| {
+                let remote = self.inner.find_remote(name).ok()?;
+                Some((name.clone(), lossy(remote.url_bytes())))
+            })
+            .collect();
+        let config = self.inner.config()?.snapshot()?;
+        let names: Vec<&str> = local_branches.iter().map(|b| b.name.as_str()).collect();
+        let flow = FlowConfig::load(|key| config.get_string(key).ok(), &names);
         let refs = self.ref_labels(&head, &local_branches, &remote_branches, &tags);
         let commits = self.log(&refs, LOG_LIMIT)?;
         let status = self.status()?;
@@ -267,6 +284,8 @@ impl Repo {
             tags,
             stashes,
             remotes,
+            remote_urls,
+            flow,
             commits,
             status,
         })
@@ -296,6 +315,7 @@ impl Repo {
 
     fn branches(&self, kind: BranchType) -> Result<Vec<BranchInfo>> {
         let mut out = Vec::new();
+        let config = self.inner.config()?.snapshot()?;
         for b in self.inner.branches(Some(kind))? {
             let (branch, _) = b?;
             let Some(name) = branch.name()?.map(str::to_owned) else {
@@ -318,7 +338,11 @@ impl Repo {
             } else {
                 None
             };
+            let base = (kind == BranchType::Local)
+                .then(|| config.get_string(&base_key(&name)).ok())
+                .flatten();
             out.push(BranchInfo {
+                base,
                 is_head: branch.is_head(),
                 upstream_ref,
                 upstream: upstream.and_then(|u| u.name().ok().flatten().map(str::to_owned)),
@@ -375,6 +399,29 @@ impl Repo {
             .into_iter()
             .chain(upstream)
             .all(|tip| tip == head || self.inner.graph_descendant_of(head, tip).unwrap_or(false))
+    }
+
+    /// Whether `base` already has all the changes of `tip`: merging it would
+    /// change nothing. Unlike the history, this also recognizes squash and
+    /// rebase merges. The merge is computed in memory only.
+    pub fn contains_changes(&self, base: Oid, tip: Oid) -> bool {
+        if base == tip || self.inner.graph_descendant_of(base, tip).unwrap_or(false) {
+            return true;
+        }
+        let unchanged = || -> Result<bool, git2::Error> {
+            let base = self.inner.find_commit(base)?;
+            let tip = self.inner.find_commit(tip)?;
+            let merged = self.inner.merge_commits(&base, &tip, None)?;
+            if merged.has_conflicts() {
+                return Ok(false);
+            }
+            let tree = base.tree()?;
+            let diff = self
+                .inner
+                .diff_tree_to_index(Some(&tree), Some(&merged), None)?;
+            Ok(diff.deltas().len() == 0)
+        };
+        unchanged().unwrap_or(false)
     }
 
     fn tags(&self) -> Result<Vec<(String, Oid)>> {
