@@ -5,6 +5,7 @@
 use std::hash::{Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 /// Set in the environment of git: uredo was started as an askpass helper.
 pub const ASKPASS_ENV: &str = "UREDO_ASKPASS";
@@ -108,18 +109,26 @@ pub fn keyring_marker(key: &str) -> Option<PathBuf> {
     Some(dir.join(format!("{ssh_pid}-{:016x}", hasher.finish())))
 }
 
+/// Path of uredo, which ssh and git run as their askpass helper. It must be
+/// read when the app starts: once the file has been replaced by an update,
+/// Linux reports `/path/to/uredo (deleted)`, which cannot be run.
+pub fn askpass_program() -> &'static Path {
+    static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
+    PROGRAM.get_or_init(|| std::env::current_exe().unwrap_or_else(|_| PathBuf::from("uredo")))
+}
+
 /// Prepares a git invocation: no controlling terminal, so that ssh can
 /// never block on `/dev/tty`, and uredo as the askpass helper of ssh and git.
 /// `quiet`: fail rather than ask the user something.
 pub fn configure(cmd: &mut Command, ssh_key: Option<&Path>, state_dir: &Path, quiet: bool) {
-    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("uredo"));
+    let exe = askpass_program();
     cmd.env(ASKPASS_ENV, "1")
         .env(LANG_ENV, &*rust_i18n::locale())
         .env(STATE_ENV, state_dir)
-        .env("SSH_ASKPASS", &exe)
+        .env("SSH_ASKPASS", exe)
         // OpenSSH ≥ 8.4: use askpass even without a display.
         .env("SSH_ASKPASS_REQUIRE", "force")
-        .env("GIT_ASKPASS", &exe);
+        .env("GIT_ASKPASS", exe);
     if quiet {
         cmd.env(QUIET_ENV, "1");
     }
