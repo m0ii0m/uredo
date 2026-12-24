@@ -24,6 +24,9 @@ fn main() -> eframe::Result {
         askpass::run();
     }
 
+    // Before an update can replace the file.
+    ssh::askpass_program();
+
     // `uredo [path]` opens the given repository directly.
     let cli_path = std::env::args_os().nth(1).map(PathBuf::from);
 

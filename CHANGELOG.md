@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Fetch, pull and push no longer fail with `ssh_askpass: exec(… (deleted))` when uredo was updated
+  while it was running
+
 ## [0.6.0] - 2026-12-24
 
 ### Added
