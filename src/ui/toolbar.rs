@@ -1,14 +1,18 @@
-use eframe::egui::{self, Align, Button, Layout, RichText, Ui};
+use eframe::egui::{self, Align, Button, Layout, RichText, Ui, containers::menu::MenuButton};
 use rust_i18n::t;
 
 use crate::app::{Action, RepoTab, View};
 use crate::git::Op;
-use crate::ui::Dialog;
 use crate::ui::push::{self, PushDialog};
+use crate::ui::{Dialog, flow};
+
+fn big_button(icon: &str, label: &str) -> Button<'static> {
+    let text = RichText::new(format!("{icon}\n{label}"));
+    Button::new(text).min_size(egui::vec2(64.0, 42.0))
+}
 
 fn big(ui: &mut Ui, icon: &str, label: &str, enabled: bool) -> egui::Response {
-    let text = RichText::new(format!("{icon}\n{label}"));
-    ui.add_enabled(enabled, Button::new(text).min_size(egui::vec2(64.0, 42.0)))
+    ui.add_enabled(enabled, big_button(icon, label))
 }
 
 pub fn show(ui: &mut Ui, tab: &RepoTab, busy: bool, actions: &mut Vec<Action>) {
@@ -82,8 +86,12 @@ pub fn show(ui: &mut Ui, tab: &RepoTab, busy: bool, actions: &mut Vec<Action>) {
         }
         ui.separator();
         if big(ui, "⎇", &t!("toolbar.branch"), true).clicked() {
-            actions.push(Action::Dialog(Dialog::create_branch(None)));
+            actions.push(Action::Dialog(Dialog::new_branch(&tab.snap, None)));
         }
+        MenuButton::from_button(big_button("⚑", &t!("toolbar.flow")))
+            .ui(ui, |ui| flow::menu(ui, tab, actions))
+            .0
+            .on_hover_text(t!("toolbar.flow_hint"));
         if big(ui, "📥", &t!("common.stash"), !tab.snap.status.is_clean()).clicked() {
             actions.push(Action::Dialog(Dialog::Stash {
                 message: String::new(),

@@ -6,7 +6,8 @@ use rust_i18n::t;
 use crate::app::{Action, RepoTab, View};
 use crate::git::{BranchInfo, Op, split_remote_branch};
 use crate::ui::push::PushDialog;
-use crate::ui::{Dialog, tags};
+use crate::ui::tree::{Node, Tree};
+use crate::ui::{Dialog, flow, flow::NewBranch, tags};
 
 pub fn show(ui: &mut Ui, tab: &RepoTab, actions: &mut Vec<Action>) {
     egui::ScrollArea::vertical()
@@ -39,9 +40,20 @@ pub fn show(ui: &mut Ui, tab: &RepoTab, actions: &mut Vec<Action>) {
             egui::CollapsingHeader::new(RichText::new(t!("sidebar.branches")).small().strong())
                 .default_open(true)
                 .show(ui, |ui| {
-                    for b in &tab.snap.local_branches {
-                        local_branch(ui, tab, b, actions);
-                    }
+                    let branches = tab.snap.local_branches.iter();
+                    Tree::new(branches.map(|b| (b.name.as_str(), b))).show(
+                        ui,
+                        true,
+                        &mut |ui, node| match node {
+                            Node::Item(label, b) => local_branch(ui, tab, label, b, actions),
+                            Node::FolderMenu(path) => {
+                                if ui.button(t!("sidebar.new_branch_in_folder")).clicked() {
+                                    let dialog = NewBranch::in_folder(&tab.snap, path);
+                                    actions.push(Action::Dialog(Dialog::NewBranch(dialog)));
+                                }
+                            }
+                        },
+                    );
                 });
 
             egui::CollapsingHeader::new(RichText::new(t!("sidebar.remotes")).small().strong())
@@ -105,8 +117,15 @@ fn section_title(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).small().strong().weak());
 }
 
-fn local_branch(ui: &mut Ui, tab: &RepoTab, b: &BranchInfo, actions: &mut Vec<Action>) {
-    let mut text = format!("⎇ {}", b.name);
+/// `label`: name inside its folder.
+fn local_branch(
+    ui: &mut Ui,
+    tab: &RepoTab,
+    label: &str,
+    b: &BranchInfo,
+    actions: &mut Vec<Action>,
+) {
+    let mut text = format!("⎇ {label}");
     if b.ahead > 0 {
         text.push_str(&format!("  ↑{}", b.ahead));
     }
@@ -174,7 +193,13 @@ fn local_branch(ui: &mut Ui, tab: &RepoTab, b: &BranchInfo, actions: &mut Vec<Ac
         }
         ui.separator();
         if ui.button(t!("sidebar.new_branch_here")).clicked() {
-            actions.push(Action::Dialog(Dialog::create_branch(Some(b.name.clone()))));
+            actions.push(Action::Dialog(Dialog::new_branch(
+                &tab.snap,
+                Some(b.name.clone()),
+            )));
+        }
+        if !tab.snap.flow.is_long_lived(&b.name) {
+            flow::finish_item(ui, tab, b, actions);
         }
         if ui.button(t!("common.copy_name")).clicked() {
             ui.ctx().copy_text(b.name.clone());
@@ -213,54 +238,72 @@ fn remotes(ui: &mut Ui, tab: &RepoTab, actions: &mut Vec<Action>) {
             .id_salt(("remote", remote))
             .default_open(true)
             .show(ui, |ui| {
-                for (short, b) in branches {
-                    let selected = b.target.is_some() && tab.selected_commit == b.target;
-                    let r = ui.selectable_label(selected, short);
-                    let local_exists = tab.snap.local_branches.iter().any(|l| l.name == short);
-                    let checkout = if local_exists {
-                        Op::Checkout(short.to_owned())
-                    } else {
-                        Op::CheckoutRemote(b.name.clone())
-                    };
-                    if r.double_clicked() {
-                        actions.push(Action::Git(checkout.clone()));
-                    } else if r.clicked()
-                        && let Some(t) = b.target
-                    {
-                        actions.push(Action::SelectCommit(t));
+                Tree::new(branches).show(ui, false, &mut |ui, node| {
+                    if let Node::Item(label, b) = node {
+                        remote_branch(ui, tab, remote, label, b, actions);
                     }
-                    r.context_menu(|ui| {
-                        if ui.button(t!("common.checkout")).clicked() {
-                            actions.push(Action::Git(checkout.clone()));
-                        }
-                        if ui.button(t!("sidebar.merge_into_current")).clicked() {
-                            actions.push(Action::Git(Op::Merge(b.name.clone())));
-                        }
-                        if ui.button(t!("common.copy_name")).clicked() {
-                            ui.ctx().copy_text(b.name.clone());
-                        }
-                        if tab.snap.remotes.iter().any(|r| r == remote) {
-                            ui.separator();
-                            if ui
-                                .button(t!("sidebar.delete_named", name = b.name))
-                                .clicked()
-                            {
-                                actions.push(Action::Dialog(Dialog::confirm(
-                                    &t!("confirm.delete_remote_branch_title"),
-                                    &t!(
-                                        "confirm.delete_remote_branch_text",
-                                        branch = short,
-                                        remote = remote
-                                    ),
-                                    Op::DeleteRemoteBranch {
-                                        remote: remote.to_owned(),
-                                        branch: short.to_owned(),
-                                    },
-                                )));
-                            }
-                        }
-                    });
-                }
+                });
             });
     }
+}
+
+/// `label`: name inside its folder.
+fn remote_branch(
+    ui: &mut Ui,
+    tab: &RepoTab,
+    remote: &str,
+    label: &str,
+    b: &BranchInfo,
+    actions: &mut Vec<Action>,
+) {
+    let short = b
+        .name
+        .strip_prefix(remote)
+        .map_or(b.name.as_str(), |n| n.trim_start_matches('/'));
+    let selected = b.target.is_some() && tab.selected_commit == b.target;
+    let r = ui.selectable_label(selected, label);
+    let local_exists = tab.snap.local_branches.iter().any(|l| l.name == short);
+    let checkout = if local_exists {
+        Op::Checkout(short.to_owned())
+    } else {
+        Op::CheckoutRemote(b.name.clone())
+    };
+    if r.double_clicked() {
+        actions.push(Action::Git(checkout.clone()));
+    } else if r.clicked()
+        && let Some(t) = b.target
+    {
+        actions.push(Action::SelectCommit(t));
+    }
+    r.context_menu(|ui| {
+        if ui.button(t!("common.checkout")).clicked() {
+            actions.push(Action::Git(checkout.clone()));
+        }
+        if ui.button(t!("sidebar.merge_into_current")).clicked() {
+            actions.push(Action::Git(Op::Merge(b.name.clone())));
+        }
+        if ui.button(t!("common.copy_name")).clicked() {
+            ui.ctx().copy_text(b.name.clone());
+        }
+        if tab.snap.remotes.iter().any(|r| r == remote) {
+            ui.separator();
+            if ui
+                .button(t!("sidebar.delete_named", name = b.name))
+                .clicked()
+            {
+                actions.push(Action::Dialog(Dialog::confirm(
+                    &t!("confirm.delete_remote_branch_title"),
+                    &t!(
+                        "confirm.delete_remote_branch_text",
+                        branch = short,
+                        remote = remote
+                    ),
+                    Op::DeleteRemoteBranch {
+                        remote: remote.to_owned(),
+                        branch: short.to_owned(),
+                    },
+                )));
+            }
+        }
+    });
 }

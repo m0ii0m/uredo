@@ -401,6 +401,9 @@ impl UredoApp {
                     t!("statusbar.op_output", op = done, output = last).into_owned()
                 },
             ));
+            if let Some(url) = res.open_url {
+                self.ctx.open_url(egui::OpenUrl::new_tab(url));
+            }
             if let Some(path) = res.open_after {
                 self.open_repo(&path);
             }
@@ -544,6 +547,11 @@ impl UredoApp {
                         ui.ctx().send_viewport_cmd(ViewportCommand::Close);
                     }
                 });
+                if let Some(tab) = self.tabs.get(self.active) {
+                    ui.menu_button(t!("menu.repository"), |ui| {
+                        ui::flow::menu(ui, tab, actions);
+                    });
+                }
                 ui.menu_button(t!("menu.view"), |ui| {
                     egui::widgets::global_theme_preference_buttons(ui);
                     ui.separator();

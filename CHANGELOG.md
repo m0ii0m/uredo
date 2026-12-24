@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Branch flow**: the Flow button and the Repository menu start a feature, fix, hotfix or release
+  branch with its prefix, from the right branch
+- **Finish a branch**: create a pull request (pushes the branch and opens the page of GitHub,
+  GitLab, Gitea / Forgejo or Bitbucket), or merge it locally with optional update, tag, push and
+  deletion. Releases and hotfixes are merged into both the main and development branches
+- Once a pull request is merged, even squashed, finishing the branch again cleans it up: switch to
+  the base branch, update it, delete the branch locally and on the server
+- Branch flow settings per repository, compatible with git-flow and SourceTree (`gitflow.*`)
+
+### Changed
+
+- Local and remote branches are grouped into folders (`feature/`, `fix/`…), with a menu to create
+  a branch in a folder
+
 ## [0.5.0] - 2026-12-23
 
 ### Added

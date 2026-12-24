@@ -1,5 +1,9 @@
 pub mod cli;
+pub mod flow;
+pub mod forge;
 pub mod repo;
 
 pub use cli::{Op, OpResult, PushBranch, PushSpec, RemoteTags, ResetMode, Worker};
+pub use flow::{BranchKind, FinishMode, FlowConfig};
+pub use forge::Forge;
 pub use repo::*;
