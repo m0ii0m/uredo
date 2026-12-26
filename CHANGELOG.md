@@ -7,8 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Automatic refresh**: changes made outside uredo (editor, terminal, other tools) show up right
+  away. Ignored folders such as `target/` are not watched
+
+### Changed
+
+- Repositories are read in the background: the window no longer freezes while opening or refreshing
+  a large one. The previous state stays visible meanwhile, with an indicator in the status bar
+
 ### Fixed
 
+- Deleting or cleaning up a branch checks its current commits, even if it moved since the last
+  refresh
 - Fetch, pull and push no longer fail with `ssh_askpass: exec(… (deleted))` when uredo was updated
   while it was running
 

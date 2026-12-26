@@ -53,10 +53,10 @@ statusbar:
   continue: "Continuer"
   op_done: "%{op} : terminé"
   op_output: "%{op} : %{output}"
+  refreshing: "Rafraîchissement…"
 
 error:
   open_repo: "Impossible d'ouvrir le dépôt"
-  refresh: "Rafraîchissement impossible"
   refresh_with: "Rafraîchissement impossible : %{error}"
   read_commit: "Lecture du commit impossible"
   op_failed: "Échec : %{op}"

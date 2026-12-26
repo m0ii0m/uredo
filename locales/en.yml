@@ -55,10 +55,10 @@ statusbar:
   continue: "Continue"
   op_done: "%{op}: done"
   op_output: "%{op}: %{output}"
+  refreshing: "Refreshing…"
 
 error:
   open_repo: "Cannot open the repository"
-  refresh: "Refresh failed"
   refresh_with: "Refresh failed: %{error}"
   read_commit: "Cannot read the commit"
   op_failed: "Failed: %{op}"
