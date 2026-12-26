@@ -296,13 +296,15 @@ impl FinishDialog {
     /// Chooses the mode: clean up if there is nothing left to merge, else
     /// what was done last time, else a pull request where possible.
     fn base_changed(&mut self, repo: &Repo) {
-        let upstream = self.branch.upstream.as_deref();
-        let tips: Vec<Oid> = self
-            .branch
-            .target
-            .into_iter()
-            .chain(upstream.and_then(|u| self.remote_tip(u)))
-            .collect();
+        // Commits made since the snapshot must not be lost.
+        let local = repo
+            .tip(&format!("refs/heads/{}", self.branch.name))
+            .or(self.branch.target);
+        let upstream = self.branch.upstream.as_deref().and_then(|u| {
+            repo.tip(&format!("refs/remotes/{u}"))
+                .or_else(|| self.remote_tip(u))
+        });
+        let tips: Vec<Oid> = local.into_iter().chain(upstream).collect();
         let has_all = |base: Option<Oid>| {
             base.is_some_and(|base| tips.iter().all(|tip| repo.contains_changes(base, *tip)))
         };

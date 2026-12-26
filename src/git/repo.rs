@@ -383,19 +383,24 @@ impl Repo {
         self.inner.graph_ahead_behind(local, theirs).ok()
     }
 
+    /// Commit a reference points to right now. The snapshot may be older: do
+    /// not rely on it to decide whether a branch can be deleted.
+    pub fn tip(&self, refname: &str) -> Option<Oid> {
+        self.inner.refname_to_id(refname).ok()
+    }
+
     /// Whether HEAD contains every commit of a local branch and of its
     /// upstream, i.e. deleting both loses nothing.
     pub fn merged_into_head(&self, branch: &BranchInfo) -> bool {
         let Some(head) = self.head().1 else {
             return false;
         };
-        let upstream = branch.upstream.as_ref().and_then(|name| {
-            self.inner
-                .refname_to_id(&format!("refs/remotes/{name}"))
-                .ok()
-        });
-        branch
-            .target
+        let upstream = branch
+            .upstream
+            .as_ref()
+            .and_then(|name| self.tip(&format!("refs/remotes/{name}")));
+        self.tip(&format!("refs/heads/{}", branch.name))
+            .or(branch.target)
             .into_iter()
             .chain(upstream)
             .all(|tip| tip == head || self.inner.graph_descendant_of(head, tip).unwrap_or(false))
@@ -719,7 +724,33 @@ fn render_diff(diff: &Diff<'_>, idx: usize) -> FileDiff {
 
 #[cfg(test)]
 mod tests {
-    use super::split_remote_branch;
+    use super::*;
+
+    #[test]
+    fn commits_newer_than_the_snapshot_are_not_merged() {
+        let dir = std::env::temp_dir().join(format!("uredo-repo-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let git = Repository::init(&dir).unwrap();
+        let author = git2::Signature::now("Test", "t@example.org").unwrap();
+        let tree = git.treebuilder(None).unwrap().write().unwrap();
+        let tree = git.find_tree(tree).unwrap();
+        let commit = |refname: &str, parents: &[&git2::Commit<'_>]| {
+            git.commit(Some(refname), &author, &author, "x", &tree, parents)
+                .unwrap()
+        };
+        let first = git.find_commit(commit("HEAD", &[])).unwrap();
+        git.branch("topic", &first, false).unwrap();
+
+        let mut repo = Repo::open(&dir).unwrap();
+        let snap = repo.snapshot().unwrap();
+        let topic = snap.local_branches.iter().find(|b| b.name == "topic");
+        let topic = topic.unwrap();
+        assert!(repo.merged_into_head(topic));
+        commit("refs/heads/topic", &[&first]);
+        assert!(!repo.merged_into_head(topic));
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn splits_remote_branches_on_the_longest_remote() {

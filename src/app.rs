@@ -5,9 +5,12 @@ use git2::Oid;
 use rust_i18n::t;
 use serde::{Deserialize, Serialize};
 
-use crate::git::{FileDiff, FileEntry, Op, OpResult, RemoteTags, Repo, Snapshot, Worker};
-use crate::graph::{self, GraphRow};
+use crate::git::{
+    FileDiff, FileEntry, Op, OpResult, RemoteTags, Repo, RepoWatcher, Snapshot, Worker,
+};
+use crate::graph::GraphRow;
 use crate::i18n::Language;
+use crate::loader::{self, Loaded, Loader};
 use crate::picker::{Pick, Picker};
 use crate::ssh;
 use crate::ui::{self, Dialog};
@@ -88,22 +91,33 @@ pub struct RepoTab {
     /// Tags of the default remote, read after each fetch or push. `None`
     /// when unknown.
     remote_tags: Option<RemoteTags>,
+    /// List the tags of the remote again once the refresh is over.
+    list_tags: bool,
+    /// `snap` is still empty until the first load is over.
+    loaded: bool,
+    loader: Loader,
+    watcher: RepoWatcher,
+    /// Something changed since the last refresh was requested.
+    changed: bool,
+    /// Why the last refresh failed.
+    refresh_error: Option<String>,
 }
 
 impl RepoTab {
-    fn open(path: &Path) -> anyhow::Result<Self> {
-        let mut repo = Repo::open(path)?;
-        let snap = repo.snapshot()?;
-        let view = if snap.status.is_clean() {
-            View::History
-        } else {
-            View::Status
+    /// Starts loading the repository in the background.
+    fn new(repo: Repo, ctx: &egui::Context) -> anyhow::Result<Self> {
+        let waker = || {
+            let ctx = ctx.clone();
+            move || ctx.request_repaint()
         };
-        let mut tab = Self {
-            graph: graph::layout(&snap.commits),
+        let mut loader = Loader::new(Repo::open(repo.workdir())?, waker());
+        loader.request();
+        Ok(Self {
+            watcher: RepoWatcher::new(repo.workdir().to_path_buf(), waker()),
             repo,
-            snap,
-            view,
+            snap: Snapshot::default(),
+            graph: Vec::new(),
+            view: View::History,
             selected_commit: None,
             commit_files: Vec::new(),
             selected_commit_file: None,
@@ -114,15 +128,37 @@ impl RepoTab {
             push_after: false,
             scroll_to_commit: false,
             remote_tags: None,
-        };
-        tab.prefill_message();
-        tab.select_default();
-        Ok(tab)
+            list_tags: false,
+            loaded: false,
+            loader,
+            changed: false,
+            refresh_error: None,
+        })
     }
 
-    pub fn refresh(&mut self) -> anyhow::Result<()> {
-        self.snap = self.repo.snapshot()?;
-        self.graph = graph::layout(&self.snap.commits);
+    /// Loads everything again in the background. The current state stays
+    /// displayed until `update` replaces it.
+    fn refresh(&mut self) {
+        self.changed = false;
+        self.loader.request();
+    }
+
+    fn update(&mut self, loaded: Loaded) {
+        let previous = std::mem::replace(&mut self.snap, loaded.snap);
+        self.graph = loaded.graph;
+        self.refresh_error = None;
+        // Only once per message: the user may have erased it since.
+        if self.snap.pending_message != previous.pending_message {
+            self.prefill_message();
+        }
+        if !self.loaded {
+            self.loaded = true;
+            if !self.snap.status.is_clean() {
+                self.view = View::Status;
+            }
+            self.select_default();
+            return;
+        }
         if let Some(id) = self.selected_commit
             && !self.snap.commits.iter().any(|c| c.id == id)
         {
@@ -144,8 +180,6 @@ impl RepoTab {
                 self.wd_diff = None;
             }
         }
-        self.prefill_message();
-        Ok(())
     }
 
     fn prefill_message(&mut self) {
@@ -260,7 +294,7 @@ impl UredoApp {
             title: String::new(),
         };
         for path in &persisted.tabs {
-            if let Ok(tab) = RepoTab::open(path) {
+            if let Ok(tab) = Repo::open(path).and_then(|repo| RepoTab::new(repo, &app.ctx)) {
                 app.tabs.push(tab);
             }
         }
@@ -277,20 +311,84 @@ impl UredoApp {
 
     fn open_repo(&mut self, path: &Path) {
         let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-        match RepoTab::open(&path) {
-            Ok(tab) => {
-                let workdir = tab.repo.workdir().to_path_buf();
-                if let Some(i) = self.tabs.iter().position(|t| t.repo.workdir() == workdir) {
-                    self.active = i;
-                } else {
-                    self.tabs.push(tab);
-                    self.active = self.tabs.len() - 1;
-                }
-                self.recent.retain(|p| *p != workdir);
-                self.recent.insert(0, workdir);
-                self.recent.truncate(MAX_RECENT);
+        if let Err(e) = self.try_open_repo(&path) {
+            self.error(&t!("error.open_repo"), format!("{e:#}"));
+        }
+    }
+
+    fn try_open_repo(&mut self, path: &Path) -> anyhow::Result<()> {
+        let repo = Repo::open(path)?;
+        let workdir = repo.workdir().to_path_buf();
+        if let Some(i) = self.tabs.iter().position(|t| t.repo.workdir() == workdir) {
+            self.active = i;
+        } else {
+            self.tabs.push(RepoTab::new(repo, &self.ctx)?);
+            self.active = self.tabs.len() - 1;
+        }
+        self.recent.retain(|p| *p != workdir);
+        self.recent.insert(0, workdir);
+        self.recent.truncate(MAX_RECENT);
+        Ok(())
+    }
+
+    /// Displays the snapshots that are ready, and refreshes the current tab
+    /// if its repository changed. The other tabs wait until they are shown.
+    fn poll_tabs(&mut self) {
+        for tab in &mut self.tabs {
+            tab.changed |= tab.watcher.changed();
+        }
+        // The rows must not move under an open menu: it would then apply to
+        // another file or branch.
+        if egui::Popup::is_any_open(&self.ctx) {
+            if self.tabs.iter().any(|t| t.changed || t.loader.is_loading()) {
+                self.ctx.request_repaint_after(loader::SLOW);
             }
-            Err(e) => self.error(&t!("error.open_repo"), format!("{e:#}")),
+            return;
+        }
+        let mut list_tags = Vec::new();
+        let mut failed = Vec::new();
+        for (i, tab) in self.tabs.iter_mut().enumerate() {
+            match tab.loader.poll() {
+                Some(Ok(loaded)) => {
+                    tab.update(loaded);
+                    if std::mem::take(&mut tab.list_tags) {
+                        list_tags.push(tab.repo.workdir().to_path_buf());
+                    }
+                }
+                Some(Err(e)) if tab.loaded => {
+                    let error = format!("{e:#}");
+                    tab.refresh_error = Some(t!("error.refresh_with", error = error).into_owned());
+                }
+                Some(Err(e)) => failed.push((i, format!("{e:#}"))),
+                None => {}
+            }
+        }
+        for workdir in list_tags {
+            self.list_remote_tags(&workdir);
+        }
+        // There is nothing to show in a tab that could not be loaded once.
+        for (i, error) in failed.into_iter().rev() {
+            self.close_tab(i);
+            self.error(&t!("error.open_repo"), error);
+        }
+        // An operation ends with a refresh anyway, and a refresh is never
+        // interrupted: constant changes would otherwise prevent any update.
+        let busy = self.worker.is_busy();
+        if let Some(tab) = self.tab()
+            && tab.changed
+            && !busy
+            && !tab.loader.is_loading()
+        {
+            tab.refresh();
+        }
+    }
+
+    fn close_tab(&mut self, i: usize) {
+        if i < self.tabs.len() {
+            self.tabs.remove(i);
+            if self.active >= i && self.active > 0 {
+                self.active -= 1;
+            }
         }
     }
 
@@ -382,15 +480,10 @@ impl UredoApp {
                 tab.commit_msg.clear();
                 tab.amend = false;
             }
-            if let Err(e) = tab.refresh() {
-                let error = format!("{e:#}");
-                self.message = Some((false, t!("error.refresh_with", error = error).into_owned()));
-            }
+            tab.list_tags |= res.success && res.syncs_tags;
+            tab.refresh();
         }
         if res.success {
-            if res.syncs_tags {
-                self.list_remote_tags(&res.workdir);
-            }
             let last = res.output.lines().last().unwrap_or("").trim();
             let done = res.label.trim_end_matches('…');
             self.message = Some((
@@ -439,8 +532,8 @@ impl UredoApp {
                 }
             }
             Action::Refresh => {
-                if let Some(Err(e)) = self.tab().map(RepoTab::refresh) {
-                    self.error(&t!("error.refresh"), format!("{e:#}"));
+                if let Some(t) = self.tab() {
+                    t.refresh();
                 }
             }
             Action::SelectView(v) => {
@@ -466,14 +559,7 @@ impl UredoApp {
             Action::OpenRepo(path) => self.open_repo(&path),
             Action::Pick(pick) => self.picker.open(&self.ctx, pick),
             Action::SwitchTab(i) => self.active = i.min(self.tabs.len().saturating_sub(1)),
-            Action::CloseTab(i) => {
-                if i < self.tabs.len() {
-                    self.tabs.remove(i);
-                    if self.active >= i && self.active > 0 {
-                        self.active -= 1;
-                    }
-                }
-            }
+            Action::CloseTab(i) => self.close_tab(i),
             Action::SetLanguage(language) => {
                 language.apply();
                 self.language = language;
@@ -547,7 +633,7 @@ impl UredoApp {
                         ui.ctx().send_viewport_cmd(ViewportCommand::Close);
                     }
                 });
-                if let Some(tab) = self.tabs.get(self.active) {
+                if let Some(tab) = self.tabs.get(self.active).filter(|t| t.loaded) {
                     ui.menu_button(t!("menu.repository"), |ui| {
                         ui::flow::menu(ui, tab, actions);
                     });
@@ -616,7 +702,8 @@ impl UredoApp {
     fn status_bar(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
-                if let Some(tab) = self.tabs.get(self.active) {
+                let tab = self.tabs.get(self.active).filter(|t| t.loaded);
+                if let Some(tab) = tab {
                     match &tab.snap.head {
                         Some(b) => ui.label(format!("⎇ {b}")),
                         None => ui.label(format!("⎇ {}", t!("statusbar.detached_head"))),
@@ -645,6 +732,12 @@ impl UredoApp {
                     if self.worker.is_busy() {
                         ui.add(egui::Spinner::new());
                         ui.label(&self.busy_label);
+                    } else if tab.is_some_and(|t| t.loader.is_slow()) {
+                        ui.add(egui::Spinner::new());
+                        ui.label(t!("statusbar.refreshing"));
+                    } else if let Some(error) = tab.and_then(|t| t.refresh_error.as_ref()) {
+                        let text = RichText::new(error).color(ui.visuals().error_fg_color);
+                        ui.add(egui::Label::new(text).truncate());
                     } else if let Some((ok, msg)) = &self.message {
                         let color = if *ok {
                             ui.visuals().weak_text_color()
@@ -654,6 +747,10 @@ impl UredoApp {
                         ui.add(egui::Label::new(RichText::new(msg).color(color)).truncate());
                     }
                 });
+                if tab.is_some_and(|t| t.loader.is_loading()) {
+                    // To show the indicator if it takes longer.
+                    ui.ctx().request_repaint_after(loader::SLOW);
+                }
             });
         });
     }
@@ -668,12 +765,17 @@ impl eframe::App for UredoApp {
             self.picked(pick, path);
         }
 
-        // Refresh when the window gets the focus back, like most Git GUIs.
+        // Also refresh when the window gets the focus back, like most Git
+        // GUIs: not every change can be watched.
         let focused = ui.input(|i| i.focused);
-        if focused && !self.was_focused && !self.worker.is_busy() {
-            self.apply(Action::Refresh);
+        if focused
+            && !self.was_focused
+            && let Some(tab) = self.tab()
+        {
+            tab.changed = true;
         }
         self.was_focused = focused;
+        self.poll_tabs();
 
         let mut actions = Vec::new();
         ui.input_mut(|i| {
@@ -692,6 +794,11 @@ impl eframe::App for UredoApp {
         let busy = self.worker.is_busy();
         let recent = self.recent.clone();
         match self.tabs.get_mut(self.active) {
+            Some(tab) if !tab.loaded => {
+                egui::CentralPanel::default_margins().show(ui, |ui| {
+                    ui.centered_and_justified(|ui| ui.add(egui::Spinner::new().size(32.0)));
+                });
+            }
             Some(tab) => {
                 egui::Panel::top("toolbar").show(ui, |ui| {
                     ui::toolbar::show(ui, tab, busy, &mut actions);

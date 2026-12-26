@@ -18,7 +18,8 @@ Licensed under GPL-3.0-or-later.
 - **Stashes**: create, apply, pop, drop
 - Conflicted merge / rebase / cherry-pick: abort or continue from the status bar
 - Clone or create a repository, several repositories in tabs, recent repositories
-- Automatic refresh when the window regains focus, `F5`, `Ctrl+O`
+- Automatic refresh when files, branches or tags change, and when the window regains focus; `F5`, `Ctrl+O`
+- Repositories are read in the background: large ones do not freeze the window
 - English and French interface: follows the system language, or pick one in **View > Language**
 - **SSH**: passphrases, passwords and unknown host keys are asked in a small window (git never
   waits on a terminal); choose a private key in **File > Settings…** and remember its passphrase
@@ -31,6 +32,7 @@ Licensed under GPL-3.0-or-later.
 | `src/git/repo.rs` | Reads the repository through **libgit2** (`git2`): log, status, branches, diffs |
 | `src/git/cli.rs` | Runs write operations with the **`git`** binary on a dedicated thread |
 | `src/git/flow.rs`, `src/git/forge.rs` | Branch flow (prefixes, bases, finishing a branch) and pull request URLs |
+| `src/loader.rs`, `src/git/watch.rs` | Background loading of a repository, and detection of its changes |
 | `src/graph.rs` | Computes the lanes of the commit graph (unit tested) |
 | `src/app.rs` | Application state, tabs, actions, persistence |
 | `src/ui/` | **egui** views: toolbar, sidebar, history, working copy, diff, dialogs |
