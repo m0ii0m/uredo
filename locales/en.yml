@@ -45,6 +45,19 @@ menu:
   close: "Close"
   open_repo: "Open a repository"
 
+# Tabs of the open repositories, and the folders grouping them.
+tabs:
+  move_to_folder: "Move to folder"
+  move_to_new_folder: "Move to a new folder…"
+  leave_folder: "Remove from folder"
+  rename_folder: "Rename…"
+  ungroup: "Ungroup (keep the tabs)"
+  close_folder: "Close the folder and its tabs"
+  new_folder_title: "New tab folder"
+  rename_folder_title: "Rename the tab folder"
+  folder_name: "Folder name"
+  folder_exists: "The folder “%{name}” already exists."
+
 picker:
   open_repo: "Open a Git repository"
   new_repo: "Folder of the new repository"

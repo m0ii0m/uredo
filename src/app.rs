@@ -13,6 +13,7 @@ use crate::i18n::Language;
 use crate::loader::{self, Loaded, Loader};
 use crate::picker::{Pick, Picker};
 use crate::ssh;
+use crate::tabs::{TabBar, TabsOp};
 use crate::ui::{self, Dialog, diff::LineSelection};
 
 const STORAGE_KEY: &str = "uredo";
@@ -24,6 +25,9 @@ struct Persisted {
     recent: Vec<PathBuf>,
     tabs: Vec<PathBuf>,
     active: usize,
+    /// Order and folders of `tabs`.
+    #[serde(default)]
+    tab_bar: TabBar,
     #[serde(default)]
     language: Language,
     /// Private SSH key chosen in the settings. Its passphrase lives in the
@@ -61,6 +65,10 @@ pub enum Action {
     Pick(Pick),
     SwitchTab(usize),
     CloseTab(usize),
+    /// Close a folder of tabs and all its tabs.
+    CloseTabFolder(String),
+    /// Reorganize the tabs.
+    Tabs(TabsOp),
     SetLanguage(Language),
     OpenSettings,
     SaveSettings {
@@ -260,7 +268,9 @@ impl RepoTab {
 }
 
 pub struct UredoApp {
+    /// In no particular order: see `tab_bar`.
     tabs: Vec<RepoTab>,
+    tab_bar: TabBar,
     active: usize,
     recent: Vec<PathBuf>,
     language: Language,
@@ -288,6 +298,7 @@ impl UredoApp {
         worker.set_ssh_key(persisted.ssh_key.clone());
         let mut app = Self {
             tabs: Vec::new(),
+            tab_bar: persisted.tab_bar,
             active: 0,
             recent: persisted.recent,
             language: persisted.language,
@@ -307,11 +318,19 @@ impl UredoApp {
                 app.tabs.push(tab);
             }
         }
+        app.tab_bar.sync(&app.workdirs());
         app.active = persisted.active.min(app.tabs.len().saturating_sub(1));
         if let Some(path) = cli_path {
             app.open_repo(&path);
         }
         app
+    }
+
+    fn workdirs(&self) -> Vec<PathBuf> {
+        self.tabs
+            .iter()
+            .map(|t| t.repo.workdir().to_path_buf())
+            .collect()
     }
 
     fn tab(&mut self) -> Option<&mut RepoTab> {
@@ -328,11 +347,12 @@ impl UredoApp {
     fn try_open_repo(&mut self, path: &Path) -> anyhow::Result<()> {
         let repo = Repo::open(path)?;
         let workdir = repo.workdir().to_path_buf();
-        if let Some(i) = self.tabs.iter().position(|t| t.repo.workdir() == workdir) {
+        if let Some(i) = self.tab_index(&workdir) {
             self.active = i;
         } else {
             self.tabs.push(RepoTab::new(repo, &self.ctx)?);
             self.active = self.tabs.len() - 1;
+            self.tab_bar.add(workdir.clone());
         }
         self.recent.retain(|p| *p != workdir);
         self.recent.insert(0, workdir);
@@ -393,12 +413,23 @@ impl UredoApp {
     }
 
     fn close_tab(&mut self, i: usize) {
-        if i < self.tabs.len() {
-            self.tabs.remove(i);
-            if self.active >= i && self.active > 0 {
-                self.active -= 1;
-            }
+        if i >= self.tabs.len() {
+            return;
         }
+        let workdir = self.tabs[i].repo.workdir().to_path_buf();
+        let next = if i == self.active {
+            self.tab_bar.neighbor(&workdir)
+        } else {
+            let active = self.tabs.get(self.active);
+            active.map(|t| t.repo.workdir().to_path_buf())
+        };
+        self.tabs.remove(i);
+        self.tab_bar.remove(&workdir);
+        self.active = next.and_then(|w| self.tab_index(&w)).unwrap_or(0);
+    }
+
+    fn tab_index(&self, workdir: &Path) -> Option<usize> {
+        self.tabs.iter().position(|t| t.repo.workdir() == workdir)
     }
 
     fn error(&mut self, title: &str, text: String) {
@@ -576,6 +607,16 @@ impl UredoApp {
             Action::Pick(pick) => self.picker.open(&self.ctx, pick),
             Action::SwitchTab(i) => self.active = i.min(self.tabs.len().saturating_sub(1)),
             Action::CloseTab(i) => self.close_tab(i),
+            Action::CloseTabFolder(name) => {
+                let folder = self.tab_bar.folder(&name);
+                for workdir in folder.map(|f| f.tabs.clone()).unwrap_or_default() {
+                    if let Some(i) = self.tab_index(&workdir) {
+                        self.close_tab(i);
+                    }
+                }
+                self.tab_bar.apply(TabsOp::Ungroup(name));
+            }
+            Action::Tabs(op) => self.tab_bar.apply(op),
             Action::SetLanguage(language) => {
                 language.apply();
                 self.language = language;
@@ -674,43 +715,7 @@ impl UredoApp {
                     }
                 });
                 ui.separator();
-                // Repository tabs.
-                for (i, t) in self.tabs.iter().enumerate() {
-                    let selected = i == self.active;
-                    let mut text = RichText::new(t.repo.name());
-                    if selected {
-                        text = text.strong();
-                    }
-                    let r = ui
-                        .selectable_label(selected, text)
-                        .on_hover_text(t.repo.workdir().display().to_string());
-                    if r.clicked() {
-                        actions.push(Action::SwitchTab(i));
-                    }
-                    if r.middle_clicked() {
-                        actions.push(Action::CloseTab(i));
-                    }
-                    r.context_menu(|ui| {
-                        if ui.button(t!("menu.close_tab")).clicked() {
-                            actions.push(Action::CloseTab(i));
-                        }
-                    });
-                    if selected
-                        && ui
-                            .small_button("✖")
-                            .on_hover_text(t!("menu.close"))
-                            .clicked()
-                    {
-                        actions.push(Action::CloseTab(i));
-                    }
-                }
-                if ui
-                    .button("➕")
-                    .on_hover_text(t!("menu.open_repo"))
-                    .clicked()
-                {
-                    actions.push(Action::Pick(Pick::OpenRepo));
-                }
+                ui::tabs::show(ui, &self.tab_bar, &self.tabs, self.active, actions);
             });
         });
     }
@@ -849,12 +854,9 @@ impl eframe::App for UredoApp {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         let persisted = Persisted {
             recent: self.recent.clone(),
-            tabs: self
-                .tabs
-                .iter()
-                .map(|t| t.repo.workdir().to_path_buf())
-                .collect(),
+            tabs: self.workdirs(),
             active: self.active,
+            tab_bar: self.tab_bar.clone(),
             language: self.language,
             ssh_key: self.ssh_key.clone(),
             push_new_tags: self.push_new_tags,

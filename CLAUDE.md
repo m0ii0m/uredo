@@ -35,7 +35,9 @@ cargo deny check licenses                    # dependency license allow-list (de
 
 **Commit graph (`src/graph.rs`).** Pure function `layout(&[CommitInfo]) -> Vec<GraphRow>` over topologically sorted commits. Lanes never move sideways; a merge whose first parent is awaited by a lane further right pulls it left so first-parent chains stay straight. Unit tested — add a test for any change.
 
-**Persistence.** eframe stores `Persisted` (recent repos, open tabs, active tab) under key `"uredo"` in `~/.local/share/uredo/app.ron`, alongside egui's own UI state.
+**Tabs (`src/tabs.rs`, `src/ui/tabs.rs`).** `UredoApp::tabs` is in no particular order; `TabBar` holds the displayed order and the folders, keyed by `workdir`. Open and close tabs through `try_open_repo` / `close_tab`, which keep both in sync; any other change is a pure, unit-tested `TabsOp`.
+
+**Persistence.** eframe stores `Persisted` (recent repos, open tabs, tab order and folders, active tab) under key `"uredo"` in `~/.local/share/uredo/app.ron`, alongside egui's own UI state.
 
 ## Library version gotchas
 

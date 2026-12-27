@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Tab folders**: drag the repository tabs to reorder them, and group them into folders (right-click
+  a tab, or drop it on a folder). Click a folder to collapse it: only the current tab stays visible.
+  The order and the folders are kept between sessions
+- Repository tabs continue on a new row when the window is too narrow
+
 ### Changed
 
 - Long lines of a diff are wrapped instead of scrolling horizontally

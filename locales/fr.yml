@@ -43,6 +43,19 @@ menu:
   close: "Fermer"
   open_repo: "Ouvrir un dépôt"
 
+# Tabs of the open repositories, and the folders grouping them.
+tabs:
+  move_to_folder: "Déplacer dans le dossier"
+  move_to_new_folder: "Déplacer dans un nouveau dossier…"
+  leave_folder: "Retirer du dossier"
+  rename_folder: "Renommer…"
+  ungroup: "Dégrouper (garder les onglets)"
+  close_folder: "Fermer le dossier et ses onglets"
+  new_folder_title: "Nouveau dossier d'onglets"
+  rename_folder_title: "Renommer le dossier d'onglets"
+  folder_name: "Nom du dossier"
+  folder_exists: "Le dossier « %{name} » existe déjà."
+
 picker:
   open_repo: "Ouvrir un dépôt Git"
   new_repo: "Dossier du nouveau dépôt"
