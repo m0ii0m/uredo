@@ -242,6 +242,13 @@ diff:
   binary: "Binary file"
   no_changes: "No content changes"
   truncated: "… diff truncated (too large)"
+  stage_hunk: "Stage hunk"
+  unstage_hunk: "Unstage hunk"
+  discard_hunk: "Discard hunk…"
+  stage_lines: "Stage selection (%{count})"
+  unstage_lines: "Unstage selection (%{count})"
+  discard_lines: "Discard selection (%{count})…"
+  select_hint: "To handle only some lines, click them in the diff (Shift: range, Ctrl: add or remove)"
 
 confirm:
   delete_remote_branch_title: "Delete remote branch"
@@ -251,6 +258,8 @@ confirm:
   delete_forever: "Permanently delete “%{name}”?"
   discard_title: "Discard changes"
   discard_text: "The unstaged changes to “%{path}” will be lost."
+  discard_hunk_text: "The unstaged changes of this hunk will be lost."
+  discard_lines_text: "The unstaged changes of the selected lines (%{count}) will be lost."
   rebase_title: "Rebase"
   rebase_text: "Replay the commits of %{current} on top of %{target}?"
   force_push_title: "Force push"

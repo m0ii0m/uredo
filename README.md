@@ -7,6 +7,7 @@ Licensed under GPL-3.0-or-later.
 
 - **History** with a branch graph, labels (local branches, remote branches, tags), commit details and per-file diffs
 - **Working copy**: stage / unstage files (one by one or all at once), discard changes, staged and unstaged diffs
+- **Partial staging**: stage, unstage or discard a hunk, or only the lines you click in the diff
 - **Commit**: message box, amend the last commit, push right after committing, `Ctrl+Enter`
 - **Branches**: create, checkout (double-click), merge, rebase, delete, track remote branches
 - **Branch flow**: start feature / fix / hotfix / release branches, finish them with a pull request
@@ -31,6 +32,7 @@ Licensed under GPL-3.0-or-later.
 |---|---|
 | `src/git/repo.rs` | Reads the repository through **libgit2** (`git2`): log, status, branches, diffs |
 | `src/git/cli.rs` | Runs write operations with the **`git`** binary on a dedicated thread |
+| `src/git/patch.rs` | Builds the patches that stage, unstage or discard hunks and lines |
 | `src/git/flow.rs`, `src/git/forge.rs` | Branch flow (prefixes, bases, finishing a branch) and pull request URLs |
 | `src/loader.rs`, `src/git/watch.rs` | Background loading of a repository, and detection of its changes |
 | `src/graph.rs` | Computes the lanes of the commit graph (unit tested) |

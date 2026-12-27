@@ -352,5 +352,10 @@ fn details(ui: &mut Ui, tab: &RepoTab, actions: &mut Vec<Action>) {
     let file = tab
         .selected_commit_file
         .and_then(|i| tab.commit_files.get(i));
-    diff::show(ui, file.map(|(f, _)| f.path.as_str()), file.map(|(_, d)| d));
+    diff::show(
+        ui,
+        file.map(|(f, _)| f.path.as_str()),
+        file.map(|(_, d)| d),
+        None,
+    );
 }

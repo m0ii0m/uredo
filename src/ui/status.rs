@@ -5,7 +5,7 @@ use crate::app::{Action, RepoTab};
 use crate::git::{FileEntry, FileState, Op};
 use crate::ui::{Dialog, diff, push, widgets};
 
-pub fn show(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
+pub fn show(ui: &mut Ui, tab: &mut RepoTab, busy: bool, actions: &mut Vec<Action>) {
     egui::Panel::bottom("commit-box")
         .resizable(true)
         .default_size(150.0)
@@ -85,7 +85,13 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
             path.clone()
         }
     });
-    diff::show(ui, title.as_deref(), tab.wd_diff.as_ref());
+    let staging = tab.selected_wd.as_ref().map(|(staged, _)| diff::Staging {
+        staged: *staged,
+        enabled: !busy,
+        selection: &mut tab.wd_lines,
+        actions,
+    });
+    diff::show(ui, title.as_deref(), tab.wd_diff.as_ref(), staging);
 }
 
 fn file_row(ui: &mut Ui, tab: &RepoTab, f: &FileEntry, staged: bool, actions: &mut Vec<Action>) {
