@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Long lines of a diff are wrapped instead of scrolling horizontally
+- Hunk headers are a little taller, and their text no longer goes under the buttons: hover it to
+  read a long one entirely
+
 ## [0.8.0] - 2026-12-27
 
 ### Added

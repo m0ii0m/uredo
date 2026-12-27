@@ -1,14 +1,20 @@
 use std::collections::BTreeSet;
+use std::ops::Range;
 
 use eframe::egui::{
     self, Align, Align2, Color32, FontId, Label, Layout, Rect, RichText, Sense, Ui, UiBuilder,
-    pos2, vec2,
+    pos2,
+    text::{LayoutJob, TextWrapping},
+    vec2,
 };
 use rust_i18n::t;
 
 use crate::app::Action;
 use crate::git::{FileDiff, LineKind, Op, PatchKind, PatchTarget, patch};
 use crate::ui::Dialog;
+
+/// Extra height of the header of a hunk.
+const HUNK_PADDING: f32 = 6.0;
 
 /// The added and removed lines the user clicked, as indexes in
 /// `FileDiff::lines`.
@@ -183,13 +189,6 @@ pub fn show(
     let digits = max_no.to_string().len().max(3) as f32;
     let num_w = digits * char_w + 8.0;
     let gutter = 2.0 * num_w + 2.0 * char_w + 4.0;
-    let max_chars = diff
-        .lines
-        .iter()
-        .map(|l| l.text.chars().count())
-        .max()
-        .unwrap_or(0);
-    let content_w = gutter + max_chars as f32 * char_w + 16.0;
 
     let (add_bg, del_bg, hunk_bg) = if dark {
         (
@@ -208,22 +207,54 @@ pub fn show(
     let selected_bg = ui.visuals().selection.bg_fill;
     let selected_color = ui.visuals().selection.stroke.color;
 
-    let mut lines = diff.lines.len();
-    if diff.truncated {
-        lines += 1;
-    }
-    egui::ScrollArea::both()
+    egui::ScrollArea::vertical()
         .id_salt("diff")
         .auto_shrink([false, false])
-        .show_rows(ui, row_h, lines, |ui, range| {
-            let width = content_w.max(ui.available_width());
-            for i in range {
+        .show_viewport(ui, |ui, viewport| {
+            let width = ui.available_width();
+            // Leaves some room for the scroll bar.
+            let text_w = width - gutter - 16.0;
+            let is_hunk = |i: usize| diff.lines.get(i).is_some_and(|l| l.kind == LineKind::Hunk);
+            let wrap = |ui: &Ui, text: &str| {
+                ui.fonts_mut(|f| wrap_text(text, text_w, char_w, |c| f.glyph_width(&font, c)))
+            };
+            // Top of each line, then the end of the last one.
+            let spacing = ui.spacing().item_spacing.y;
+            let lines = diff.lines.len() + usize::from(diff.truncated);
+            let mut tops = Vec::with_capacity(lines + 1);
+            let mut top = 0.0;
+            for i in 0..lines {
+                tops.push(top);
+                let height = match diff.lines.get(i) {
+                    // Always a single row, with some room for the buttons.
+                    _ if is_hunk(i) => row_h + HUNK_PADDING,
+                    // Most lines are short: do not measure them.
+                    Some(l) if !l.text.is_ascii() || l.text.len() as f32 * char_w > text_w => {
+                        wrap(ui, &l.text).len() as f32 * row_h
+                    }
+                    _ => row_h,
+                };
+                top += height + spacing;
+            }
+            tops.push(top);
+            ui.set_height(top);
+            let origin = ui.max_rect().min;
+
+            let first = tops.partition_point(|t| *t <= viewport.top()).max(1) - 1;
+            for i in first..lines {
+                if tops[i] > viewport.bottom() {
+                    break;
+                }
+                let rect = Rect::from_min_size(
+                    origin + vec2(0.0, tops[i]),
+                    vec2(width, tops[i + 1] - tops[i] - spacing),
+                );
                 let sense = if staging.is_some() {
                     Sense::click()
                 } else {
                     Sense::hover()
                 };
-                let (rect, response) = ui.allocate_exact_size(vec2(width, row_h), sense);
+                let response = ui.interact(rect, ui.scope_id().with(("line", i)), sense);
                 let mut selected = false;
                 if let Some(staging) = &mut staging {
                     if response.clicked() {
@@ -252,7 +283,7 @@ pub fn show(
                 if let Some(bg) = bg {
                     painter.rect_filled(rect, 0.0, bg);
                 }
-                let gutter_rect = Rect::from_min_size(rect.min, vec2(2.0 * num_w, row_h));
+                let gutter_rect = Rect::from_min_size(rect.min, vec2(2.0 * num_w, rect.height()));
                 let (gutter_bg, num_color) = if selected {
                     (selected_bg, selected_color)
                 } else {
@@ -260,7 +291,37 @@ pub fn show(
                 };
                 painter.rect_filled(gutter_rect, 0.0, gutter_bg);
 
-                let y = rect.center().y;
+                if line.kind == LineKind::Hunk {
+                    let mut right = rect.right() - 14.0;
+                    if let Some(staging) = &mut staging
+                        && let Some(hunk) = diff.hunks.iter().position(|h| h.lines.start == i + 1)
+                        && !patch::hunk_changes(diff, hunk).is_empty()
+                    {
+                        let mut child = ui.new_child(
+                            UiBuilder::new()
+                                .id_salt(("hunk", hunk))
+                                .max_rect(rect.with_max_x(right))
+                                .layout(Layout::right_to_left(Align::Center)),
+                        );
+                        staging.buttons(&mut child, diff, Part::Hunk(hunk));
+                        right = child.min_rect().left() - 8.0;
+                    }
+                    // The end of the text is cut before the buttons.
+                    let left = rect.left() + gutter;
+                    let mut job =
+                        LayoutJob::simple_singleline(line.text.clone(), font.clone(), weak);
+                    job.wrap = TextWrapping::truncate_at_width((right - left).max(0.0));
+                    let galley = ui.painter().layout_job(job);
+                    let pos = pos2(left, rect.center().y - galley.size().y / 2.0);
+                    let elided = galley.elided;
+                    ui.painter().galley(pos, galley, weak);
+                    if elided {
+                        response.on_hover_text(&line.text);
+                    }
+                    continue;
+                }
+
+                let y = rect.top() + row_h / 2.0;
                 let num = |n: Option<u32>, right: f32| {
                     if let Some(n) = n {
                         painter.text(
@@ -283,35 +344,74 @@ pub fn show(
                 };
                 let x = rect.left() + 2.0 * num_w + 4.0;
                 painter.text(pos2(x, y), Align2::LEFT_CENTER, prefix, font.clone(), weak);
-                painter.text(
-                    pos2(x + 2.0 * char_w, y),
-                    Align2::LEFT_CENTER,
-                    &line.text,
-                    font.clone(),
-                    color,
-                );
-
-                if let Some(staging) = &mut staging
-                    && line.kind == LineKind::Hunk
-                    && let Some(hunk) = diff.hunks.iter().position(|h| h.lines.start == i + 1)
-                    && !patch::hunk_changes(diff, hunk).is_empty()
-                {
-                    // On the right of the visible part, however wide the lines are.
-                    let clip = ui.clip_rect();
-                    let area = Rect::from_x_y_ranges(
-                        clip.left()..=clip.right().min(rect.right()) - 14.0,
-                        rect.y_range(),
+                for (row, range) in wrap(ui, &line.text).into_iter().enumerate() {
+                    let top = tops[i] + row as f32 * row_h;
+                    // A single line may be much taller than the window.
+                    if top + row_h < viewport.top() || top > viewport.bottom() {
+                        continue;
+                    }
+                    painter.text(
+                        pos2(x + 2.0 * char_w, y + row as f32 * row_h),
+                        Align2::LEFT_CENTER,
+                        &line.text[range],
+                        font.clone(),
+                        color,
                     );
-                    let mut child = ui.new_child(
-                        UiBuilder::new()
-                            .id_salt(("hunk", hunk))
-                            .max_rect(area)
-                            .layout(Layout::right_to_left(Align::Center)),
-                    );
-                    staging.buttons(&mut child, diff, Part::Hunk(hunk));
                 }
             }
         });
+}
+
+/// Splits a line into rows at most `max_w` wide, preferably between words.
+/// ASCII characters are all `char_w` wide; `glyph_w` measures the others.
+fn wrap_text(
+    text: &str,
+    max_w: f32,
+    char_w: f32,
+    mut glyph_w: impl FnMut(char) -> f32,
+) -> Vec<Range<usize>> {
+    // However narrow the window is, there is room for a few characters.
+    let cols = ((max_w / char_w) as usize).max(8);
+    let max_w = cols as f32 * char_w;
+    let ascii = text.is_ascii();
+    let mut rows = Vec::new();
+    let mut start = 0;
+    loop {
+        let rest = &text[start..];
+        let fit = if ascii {
+            cols.min(rest.len())
+        } else {
+            let mut w = 0.0;
+            rest.char_indices()
+                .find(|(_, c)| {
+                    w += match c.is_ascii() {
+                        true => char_w,
+                        // Not in the font: something is drawn in its place.
+                        false => Some(glyph_w(*c)).filter(|w| *w > 0.0).unwrap_or(char_w),
+                    };
+                    // Rounding errors add up.
+                    w > max_w + 0.01
+                })
+                .map_or(rest.len(), |(i, _)| i)
+        };
+        if fit == rest.len() {
+            rows.push(start..text.len());
+            return rows;
+        }
+        let cut = if rest[fit..].starts_with(' ') {
+            fit + 1
+        } else {
+            // Not too far back: a long word is rather split than moved.
+            rest[..fit]
+                .char_indices()
+                .rev()
+                .take_while(|(i, _)| *i >= fit / 2)
+                .find(|(_, c)| matches!(c, ' ' | ',' | ';' | '/'))
+                .map_or(fit, |(i, _)| i + 1)
+        };
+        rows.push(start..start + cut);
+        start += cut;
+    }
 }
 
 fn centered_hint(ui: &mut Ui, text: &str) {
@@ -325,6 +425,32 @@ fn centered_hint(ui: &mut Ui, text: &str) {
 mod tests {
     use super::*;
     use crate::git::{DiffLine, Hunk, PatchInfo};
+
+    #[test]
+    fn long_lines_are_wrapped() {
+        // 10 columns; other characters take two.
+        let rows = |text: &str| {
+            wrap_text(text, 10.5, 1.0, |_| 2.0)
+                .into_iter()
+                .map(|r| text[r].to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(rows(""), [""]);
+        assert_eq!(rows("0123456789"), ["0123456789"]);
+        assert_eq!(rows("0123456789a"), ["0123456789", "a"]);
+        assert_eq!(rows("hello big world"), ["hello big ", "world"]);
+        // The space after a full row does not start the next one.
+        assert_eq!(rows("0123456789 abc"), ["0123456789 ", "abc"]);
+        // The space is too far back.
+        assert_eq!(rows("a 0123456789"), ["a 01234567", "89"]);
+        assert_eq!(rows("日本語日本語"), ["日本語日本", "語"]);
+        assert_eq!(rows("éé, ééé"), ["éé, ", "ééé"]);
+        // Characters missing from the font have no width.
+        assert_eq!(wrap_text(&"語".repeat(15), 10.0, 1.0, |_| 0.0).len(), 2);
+        // Never stuck, however narrow.
+        assert_eq!(wrap_text("0123456789", 0.0, 1.0, |_| 1.0), [0..8, 8..10]);
+        assert_eq!(wrap_text("日本", 0.0, 1.0, |_| 1.0).len(), 1);
+    }
 
     #[test]
     fn clicks_select_changed_lines() {
