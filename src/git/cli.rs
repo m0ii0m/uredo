@@ -26,6 +26,11 @@ pub enum Op {
         unborn: bool,
     },
     Discard(Vec<String>),
+    /// Stages, unstages or discards a part of a file (see [`super::patch`]).
+    ApplyPatch {
+        patch: Vec<u8>,
+        target: PatchTarget,
+    },
     DeleteUntracked(Vec<String>),
     Commit {
         message: String,
@@ -109,6 +114,22 @@ pub enum Op {
     Init(PathBuf),
     /// Contacts the default remote, to check the SSH settings.
     TestConnection,
+}
+
+/// What to do with a patch made from the diff of a working-copy file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PatchTarget {
+    Stage,
+    Unstage,
+    /// Undo it in the working copy.
+    Discard,
+}
+
+impl PatchTarget {
+    /// Whether the patch is applied backwards.
+    pub fn reverse(self) -> bool {
+        self != PatchTarget::Stage
+    }
 }
 
 /// What a push sends, and where.
@@ -222,6 +243,11 @@ impl Op {
             Op::Stage(_) | Op::StageAll => t!("op.stage"),
             Op::Unstage { .. } | Op::UnstageAll { .. } => t!("op.unstage"),
             Op::Discard(_) | Op::DeleteUntracked(_) => t!("op.discard"),
+            Op::ApplyPatch { target, .. } => match target {
+                PatchTarget::Stage => t!("op.stage"),
+                PatchTarget::Unstage => t!("op.unstage"),
+                PatchTarget::Discard => t!("op.discard"),
+            },
             Op::Commit { .. } => t!("op.commit"),
             Op::Checkout(b) | Op::CheckoutRemote(b) => t!("op.checkout", name = b),
             Op::CheckoutCommit(c) => t!("op.checkout", name = short(c)),
@@ -259,8 +285,8 @@ impl Op {
     }
 
     /// The git invocations implementing this operation, run in sequence.
-    /// The optional string is fed to stdin.
-    fn commands(&self) -> Vec<(Vec<String>, Option<String>)> {
+    /// The optional bytes are fed to stdin.
+    fn commands(&self) -> Vec<(Vec<String>, Option<Vec<u8>>)> {
         fn c(args: &[&str]) -> Vec<String> {
             args.iter().map(|s| s.to_string()).collect()
         }
@@ -293,6 +319,18 @@ impl Op {
             Op::UnstageAll { unborn: false } => one(c(&["reset", "-q"])),
             Op::UnstageAll { unborn: true } => one(c(&["rm", "--cached", "-r", "-q", "."])),
             Op::Discard(paths) => one(with_paths(&["checkout"], paths)),
+            Op::ApplyPatch { patch, target } => {
+                // The patch must be applied as is, whatever `apply.whitespace` says.
+                let mut args = c(&["apply", "--whitespace=nowarn"]);
+                if *target != PatchTarget::Discard {
+                    args.push("--cached".into());
+                }
+                if target.reverse() {
+                    args.push("--reverse".into());
+                }
+                args.push("-".into());
+                vec![(args, Some(patch.clone()))]
+            }
             Op::DeleteUntracked(paths) => one(with_paths(&["clean", "-f", "-d"], paths)),
             Op::Commit {
                 message,
@@ -303,7 +341,7 @@ impl Op {
                 if *amend {
                     args.push("--amend".into());
                 }
-                let mut cmds = vec![(args, Some(message.clone()))];
+                let mut cmds = vec![(args, Some(message.clone().into_bytes()))];
                 if let Some(spec) = push {
                     cmds.extend(spec.commands().into_iter().map(|a| (a, None)));
                 }
@@ -361,7 +399,10 @@ impl Op {
                 push,
             } => {
                 let mut cmds = match message {
-                    Some(m) => vec![(c(&["tag", "-a", name, at, "-F", "-"]), Some(m.clone()))],
+                    Some(m) => vec![(
+                        c(&["tag", "-a", name, at, "-F", "-"]),
+                        Some(m.clone().into_bytes()),
+                    )],
                     None => one(c(&["tag", name, at])),
                 };
                 if let Some(remote) = push {
@@ -454,6 +495,8 @@ pub struct OpResult {
     pub output: String,
     /// Lets the UI clear the commit message only once the commit succeeded.
     pub was_commit: bool,
+    /// The diff on screen is out of date: a part of it was applied.
+    pub was_patch: bool,
     /// Result of `Op::TestConnection`, shown in the settings dialog.
     pub was_test: bool,
     /// The operation contacted a remote in a way that may change its tags.
@@ -566,6 +609,7 @@ fn run(job: &Job) -> OpResult {
         success,
         output: output.trim().to_owned(),
         was_commit: matches!(job.op, Op::Commit { .. }),
+        was_patch: matches!(job.op, Op::ApplyPatch { .. }),
         was_test: matches!(job.op, Op::TestConnection),
         syncs_tags: job.op.syncs_tags(),
         tags_of: match &job.op {
@@ -582,7 +626,7 @@ fn run(job: &Job) -> OpResult {
 fn run_git(
     workdir: &Path,
     args: &[String],
-    stdin: Option<&str>,
+    stdin: Option<&[u8]>,
     ssh_key: Option<&Path>,
     quiet: bool,
 ) -> std::io::Result<(bool, String)> {
@@ -603,7 +647,7 @@ fn spawn_git(
     mut cmd: Command,
     workdir: &Path,
     args: &[String],
-    stdin: Option<&str>,
+    stdin: Option<&[u8]>,
 ) -> std::io::Result<(bool, String)> {
     let mut child = cmd
         .args(args)
@@ -622,7 +666,7 @@ fn spawn_git(
     if let Some(input) = stdin
         && let Some(mut pipe) = child.stdin.take()
     {
-        pipe.write_all(input.as_bytes())?;
+        pipe.write_all(input)?;
     }
     let out = child.wait_with_output()?;
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -633,7 +677,7 @@ fn spawn_git(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::git::Repo;
+    use crate::git::{LineKind, Repo, patch};
 
     fn exec(dir: &Path, op: Op) {
         let res = run(&Job {
@@ -1217,6 +1261,149 @@ mod tests {
         assert_eq!(snap.commits[0].summary, "four");
         assert_eq!(snap.local_branches.len(), 1);
         assert_eq!(snap.remote_branches.len(), 1);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Applies the lines of the diff on screen that `pick` accepts, given
+    /// their sign and text.
+    fn apply_lines(dir: &Path, path: &str, target: PatchTarget, pick: impl Fn(&str) -> bool) {
+        let repo = Repo::open(dir).unwrap();
+        let diff = repo
+            .workdir_diff(path, target == PatchTarget::Unstage)
+            .unwrap();
+        let selected = (0..diff.lines.len())
+            .filter(|&i| {
+                let sign = if diff.lines[i].kind == LineKind::Added {
+                    '+'
+                } else {
+                    '-'
+                };
+                patch::is_selectable(&diff, i) && pick(&format!("{sign}{}", diff.lines[i].text))
+            })
+            .collect();
+        let patch = patch::build(&diff, &selected, target.reverse()).unwrap();
+        exec(dir, Op::ApplyPatch { patch, target });
+    }
+
+    fn numbers(changes: &[(usize, &str)]) -> String {
+        (1..=30)
+            .map(|n| match changes.iter().find(|(c, _)| *c == n) {
+                Some((_, text)) => format!("{text}\n"),
+                None => format!("{n}\n"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn hunks_and_lines_are_staged_unstaged_and_discarded() {
+        use PatchTarget::{Discard, Stage, Unstage};
+        let (root, dir) = cloned_repository("patch");
+        // Settings that change what `git apply` does by default.
+        git(&dir, &["config", "apply.whitespace", "error"]);
+        let path = "dossier é/a \"b\".txt";
+        let file = dir.join(path);
+        let index = || git(&dir, &["show", &format!(":{path}")]);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, numbers(&[])).unwrap();
+        git(&dir, &["add", "-A"]);
+        git(&dir, &["commit", "-q", "-m", "numbers"]);
+
+        let edited = numbers(&[(2, "two  "), (3, "three"), (25, "a\nb\nc")]);
+        std::fs::write(&file, &edited).unwrap();
+        // One hunk, the second one.
+        let repo = Repo::open(&dir).unwrap();
+        let diff = repo.workdir_diff(path, false).unwrap();
+        assert_eq!(diff.hunks.len(), 2);
+        let patch = patch::build(&diff, &patch::hunk_changes(&diff, 1), false).unwrap();
+        let target = Stage;
+        exec(&dir, Op::ApplyPatch { patch, target });
+        assert_eq!(index(), numbers(&[(25, "a\nb\nc")]));
+        // One replaced line out of two, with trailing spaces.
+        apply_lines(&dir, path, Stage, |l| l == "-2" || l == "+two  ");
+        assert_eq!(index(), numbers(&[(2, "two  "), (25, "a\nb\nc")]));
+        apply_lines(&dir, path, Unstage, |l| l == "+b");
+        assert_eq!(index(), numbers(&[(2, "two  "), (25, "a\nc")]));
+        apply_lines(&dir, path, Unstage, |l| l == "-2" || l == "+two  ");
+        assert_eq!(index(), numbers(&[(25, "a\nc")]));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
+        // Discarding leaves the index alone.
+        apply_lines(&dir, path, Discard, |l| l == "-3" || l == "+three");
+        assert_eq!(index(), numbers(&[(25, "a\nc")]));
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            numbers(&[(2, "two  "), (25, "a\nb\nc")])
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn parts_of_new_and_deleted_files_are_staged() {
+        use PatchTarget::{Discard, Stage, Unstage};
+        let (root, dir) = cloned_repository("patch-new");
+        let status = || git(&dir, &["status", "--porcelain"]);
+        // Latin-1, CRLF, and no final end of line.
+        let new = dir.join("new.txt");
+        std::fs::write(&new, b"\xe9\r\nb\nc").unwrap();
+        let index = |path: &str| {
+            let repo = git2::Repository::open(&dir).unwrap();
+            let id = repo.index().unwrap().get_path(Path::new(path), 0).unwrap();
+            repo.find_blob(id.id).unwrap().content().to_vec()
+        };
+        apply_lines(&dir, "new.txt", Stage, |l| l != "+b");
+        assert_eq!(index("new.txt"), b"\xe9\r\nc");
+        assert_eq!(status(), "AM new.txt\n");
+        apply_lines(&dir, "new.txt", Stage, |_| true);
+        assert_eq!(index("new.txt"), b"\xe9\r\nb\nc");
+        apply_lines(&dir, "new.txt", Unstage, |l| l == "+c");
+        assert_eq!(index("new.txt"), b"\xe9\r\nb\n");
+        apply_lines(&dir, "new.txt", Unstage, |_| true);
+        assert_eq!(status(), "?? new.txt\n");
+        // Added with `git add -N`.
+        git(&dir, &["add", "-N", "new.txt"]);
+        apply_lines(&dir, "new.txt", Stage, |l| l == "+b");
+        assert_eq!(index("new.txt"), b"b\n");
+        git(&dir, &["rm", "-q", "-f", "new.txt"]);
+
+        // A line added after one without end of line.
+        std::fs::write(dir.join("one"), "one\ntwo\nthree").unwrap();
+        apply_lines(&dir, "one", Stage, |l| l == "+two");
+        assert_eq!(index("one"), b"one\ntwo\n");
+        git(&dir, &["commit", "-q", "-m", "two lines"]);
+
+        std::fs::remove_file(dir.join("one")).unwrap();
+        apply_lines(&dir, "one", Stage, |l| l == "-one");
+        assert_eq!(index("one"), b"two\n");
+        apply_lines(&dir, "one", Stage, |_| true);
+        assert_eq!(status(), "D  one\n");
+        apply_lines(&dir, "one", Unstage, |l| l == "-two");
+        assert_eq!(index("one"), b"two\n");
+        apply_lines(&dir, "one", Discard, |_| true);
+        assert_eq!(std::fs::read(dir.join("one")).unwrap(), b"two\n");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn filtered_files_and_conflicts_are_not_split() {
+        let (root, dir) = cloned_repository("patch-filter");
+        std::fs::write(dir.join(".gitattributes"), "*.key filter=git-crypt\n").unwrap();
+        std::fs::write(dir.join("a.key"), "secret\n").unwrap();
+        std::fs::write(dir.join("a.txt"), "text\n").unwrap();
+        let repo = Repo::open(&dir).unwrap();
+        assert!(repo.workdir_diff("a.key", false).unwrap().patch.is_none());
+        assert!(repo.workdir_diff("a.txt", false).unwrap().patch.is_some());
+
+        git(&dir, &["switch", "-q", "-c", "other"]);
+        std::fs::write(dir.join("one"), "theirs\n").unwrap();
+        git(&dir, &["commit", "-q", "-am", "theirs"]);
+        git(&dir, &["switch", "-q", "main"]);
+        std::fs::write(dir.join("one"), "ours\n").unwrap();
+        git(&dir, &["commit", "-q", "-am", "ours"]);
+        let args = ["merge", "other"].map(String::from);
+        assert!(!run_git(&dir, &args, None, None, false).unwrap().0);
+        assert!(repo.workdir_diff("one", false).unwrap().patch.is_none());
 
         let _ = std::fs::remove_dir_all(&root);
     }

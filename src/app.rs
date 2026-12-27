@@ -13,7 +13,7 @@ use crate::i18n::Language;
 use crate::loader::{self, Loaded, Loader};
 use crate::picker::{Pick, Picker};
 use crate::ssh;
-use crate::ui::{self, Dialog};
+use crate::ui::{self, Dialog, diff::LineSelection};
 
 const STORAGE_KEY: &str = "uredo";
 const MAX_RECENT: usize = 15;
@@ -83,6 +83,8 @@ pub struct RepoTab {
     /// Selected working-copy file: (staged?, path).
     pub selected_wd: Option<(bool, String)>,
     pub wd_diff: Option<FileDiff>,
+    /// Lines selected in `wd_diff`.
+    pub wd_lines: LineSelection,
     pub commit_msg: String,
     pub amend: bool,
     pub push_after: bool,
@@ -123,6 +125,7 @@ impl RepoTab {
             selected_commit_file: None,
             selected_wd: None,
             wd_diff: None,
+            wd_lines: LineSelection::default(),
             commit_msg: String::new(),
             amend: false,
             push_after: false,
@@ -224,8 +227,14 @@ impl RepoTab {
     }
 
     pub fn select_wd(&mut self, staged: bool, path: String) {
-        self.wd_diff = self.repo.workdir_diff(&path, staged).ok();
-        self.selected_wd = Some((staged, path));
+        let diff = self.repo.workdir_diff(&path, staged).ok();
+        let selected = Some((staged, path));
+        // A refresh that changes nothing here keeps the selected lines.
+        if diff != self.wd_diff || selected != self.selected_wd {
+            self.wd_lines.clear();
+        }
+        self.wd_diff = diff;
+        self.selected_wd = selected;
     }
 
     pub fn head_message(&self) -> Option<&str> {
@@ -479,6 +488,13 @@ impl UredoApp {
             if res.success && res.was_commit {
                 tab.commit_msg.clear();
                 tab.amend = false;
+            }
+            // Do not wait for the refresh: the buttons of the diff are enabled
+            // again, and the part just applied must not be there anymore.
+            if res.was_patch
+                && let Some((staged, path)) = tab.selected_wd.clone()
+            {
+                tab.select_wd(staged, path);
             }
             tab.list_tags |= res.success && res.syncs_tags;
             tab.refresh();
@@ -808,7 +824,7 @@ impl eframe::App for UredoApp {
                     .default_size(230.0)
                     .show(ui, |ui| ui::sidebar::show(ui, tab, &mut actions));
                 egui::CentralPanel::default_margins().show(ui, |ui| match tab.view {
-                    View::Status => ui::status::show(ui, tab, &mut actions),
+                    View::Status => ui::status::show(ui, tab, busy, &mut actions),
                     View::History => ui::history::show(ui, tab, &mut actions),
                 });
             }

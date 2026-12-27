@@ -239,6 +239,13 @@ diff:
   binary: "Fichier binaire"
   no_changes: "Aucune modification de contenu"
   truncated: "… diff tronqué (trop volumineux)"
+  stage_hunk: "Indexer le bloc"
+  unstage_hunk: "Désindexer le bloc"
+  discard_hunk: "Annuler le bloc…"
+  stage_lines: "Indexer la sélection (%{count})"
+  unstage_lines: "Désindexer la sélection (%{count})"
+  discard_lines: "Annuler la sélection (%{count})…"
+  select_hint: "Pour ne traiter que certaines lignes, cliquez dessus dans le diff (Maj : plage, Ctrl : ajouter ou retirer)"
 
 confirm:
   delete_remote_branch_title: "Supprimer la branche distante"
@@ -248,6 +255,8 @@ confirm:
   delete_forever: "Supprimer définitivement « %{name} » ?"
   discard_title: "Annuler les modifications"
   discard_text: "Les modifications non indexées de « %{path} » seront perdues."
+  discard_hunk_text: "Les modifications non indexées de ce bloc seront perdues."
+  discard_lines_text: "Les modifications non indexées des lignes sélectionnées (%{count}) seront perdues."
   rebase_title: "Rebase"
   rebase_text: "Rejouer les commits de %{current} au-dessus de %{target} ?"
   force_push_title: "Push forcé"

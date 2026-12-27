@@ -5,12 +5,13 @@
 //! helpers behave exactly like on the command line.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
 use git2::{
-    BranchType, Delta, Diff, DiffFindOptions, DiffOptions, Oid, Repository, RepositoryState, Sort,
-    Status, StatusOptions,
+    AttrCheckFlags, AttrValue, BranchType, Delta, Diff, DiffDelta, DiffFindOptions, DiffOptions,
+    FileMode, Oid, Repository, RepositoryState, Sort, Status, StatusOptions,
 };
 use rust_i18n::t;
 
@@ -146,19 +147,52 @@ pub enum LineKind {
     Info,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiffLine {
     pub kind: LineKind,
     pub old_no: Option<u32>,
     pub new_no: Option<u32>,
+    /// What is displayed: lossy, without tabs nor end of line.
     pub text: String,
+    /// The exact bytes of the line, with its end of line if it has one. Only
+    /// filled when [`FileDiff::patch`] is.
+    pub raw: Vec<u8>,
 }
 
-#[derive(Clone, Debug, Default)]
+/// Position of a hunk, in the files and in [`FileDiff::lines`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hunk {
+    pub old_start: u32,
+    pub new_start: u32,
+    /// Its lines, without the header just before them.
+    pub lines: Range<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PatchKind {
+    Modified,
+    /// The file does not exist on the old side; mode of the new one.
+    Added(u32),
+    /// The file does not exist on the new side; mode of the old one.
+    Deleted(u32),
+}
+
+/// What it takes to turn a part of a diff into a patch (see [`super::patch`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PatchInfo {
+    pub path: String,
+    pub kind: PatchKind,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FileDiff {
     pub lines: Vec<DiffLine>,
+    pub hunks: Vec<Hunk>,
     pub binary: bool,
+    /// The last hunk is incomplete, and others may be missing.
     pub truncated: bool,
+    /// `None` if hunks and lines cannot be staged separately.
+    pub patch: Option<PatchInfo>,
 }
 
 /// A multi-step operation left in progress (usually because of conflicts).
@@ -613,7 +647,32 @@ impl Repo {
         } else {
             self.inner.diff_index_to_workdir(None, Some(&mut opts))?
         };
-        Ok(render_diff(&diff, 0))
+        // A file replaced by a link (or the opposite) has two deltas.
+        let patch = match diff.get_delta(0) {
+            Some(delta) if diff.deltas().len() == 1 && (staged || !self.is_filtered(path)) => {
+                patch_kind(&delta).map(|kind| PatchInfo {
+                    path: path.to_owned(),
+                    kind,
+                })
+            }
+            _ => None,
+        };
+        Ok(render_diff(&diff, 0, patch))
+    }
+
+    /// Whether git converts the file with something libgit2 does not run
+    /// (LFS, git-crypt…). The diff then shows the raw file, which must not be
+    /// staged as is.
+    fn is_filtered(&self, path: &str) -> bool {
+        ["filter", "working-tree-encoding"].iter().any(|name| {
+            let value =
+                self.inner
+                    .get_attr_bytes(Path::new(path), name, AttrCheckFlags::FILE_THEN_INDEX);
+            matches!(
+                value.map(AttrValue::from_bytes),
+                Ok(AttrValue::Bytes(_) | AttrValue::String(_))
+            )
+        })
     }
 
     /// Files changed by a commit (compared with its first parent) and their diffs.
@@ -644,7 +703,7 @@ impl Repo {
                     old_path,
                     state: FileState::from_delta(delta.status()),
                 },
-                render_diff(&diff, i),
+                render_diff(&diff, i, None),
             ));
         }
         Ok(out)
@@ -667,8 +726,25 @@ fn lossy(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
 }
 
+/// `None` if a part of this change cannot be applied on its own: conflicts,
+/// submodules…
+fn patch_kind(delta: &DiffDelta<'_>) -> Option<PatchKind> {
+    let mode = |file: git2::DiffFile<'_>| match file.mode() {
+        FileMode::Unreadable | FileMode::Tree | FileMode::Commit => None,
+        mode => Some(u32::from(mode)),
+    };
+    match delta.status() {
+        Delta::Modified => mode(delta.old_file())
+            .and(mode(delta.new_file()))
+            .map(|_| PatchKind::Modified),
+        Delta::Added | Delta::Untracked => mode(delta.new_file()).map(PatchKind::Added),
+        Delta::Deleted => mode(delta.old_file()).map(PatchKind::Deleted),
+        _ => None,
+    }
+}
+
 /// Renders the patch of delta `idx` of `diff` into displayable lines.
-fn render_diff(diff: &Diff<'_>, idx: usize) -> FileDiff {
+fn render_diff(diff: &Diff<'_>, idx: usize, info: Option<PatchInfo>) -> FileDiff {
     let mut out = FileDiff::default();
     let Ok(Some(patch)) = git2::Patch::from_diff(diff, idx) else {
         if diff
@@ -693,6 +769,13 @@ fn render_diff(diff: &Diff<'_>, idx: usize) -> FileDiff {
             old_no: None,
             new_no: None,
             text: String::from_utf8_lossy(hunk.header()).trim_end().to_owned(),
+            raw: Vec::new(),
+        });
+        let start = out.lines.len();
+        out.hunks.push(Hunk {
+            old_start: hunk.old_start(),
+            new_start: hunk.new_start(),
+            lines: start..start,
         });
         for l in 0..n {
             if out.lines.len() >= DIFF_LINE_LIMIT {
@@ -708,17 +791,29 @@ fn render_diff(diff: &Diff<'_>, idx: usize) -> FileDiff {
                 ' ' => LineKind::Context,
                 _ => LineKind::Info,
             };
-            let text = String::from_utf8_lossy(line.content())
+            let mut text = String::from_utf8_lossy(line.content())
                 .trim_end_matches(['\n', '\r'])
                 .replace('\t', "    ");
+            if kind == LineKind::Info {
+                // "\n\\ No newline at end of file"
+                text = text.trim_start().to_owned();
+            }
             out.lines.push(DiffLine {
                 kind,
                 old_no: line.old_lineno(),
                 new_no: line.new_lineno(),
                 text,
+                raw: match info {
+                    Some(_) => line.content().to_vec(),
+                    None => Vec::new(),
+                },
             });
+            if let Some(hunk) = out.hunks.last_mut() {
+                hunk.lines.end = out.lines.len();
+            }
         }
     }
+    out.patch = info;
     out
 }
 

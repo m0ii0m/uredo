@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Partial staging**: stage, unstage or discard a single hunk with the buttons of its header, or
+  only some lines: click them in the diff (`Shift` for a range, `Ctrl` to add or remove one). Also
+  works on new and deleted files
+
+### Fixed
+
+- "No newline at end of file" no longer overlaps the neighboring lines of a diff
+
 ## [0.7.0] - 2026-12-26
 
 ### Added
