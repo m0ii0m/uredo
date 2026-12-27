@@ -18,7 +18,8 @@ Licensed under GPL-3.0-or-later.
   tags), force push with `--force-with-lease`, delete remote branches
 - **Stashes**: create, apply, pop, drop
 - Conflicted merge / rebase / cherry-pick: abort or continue from the status bar
-- Clone or create a repository, several repositories in tabs, recent repositories
+- Clone or create a repository, recent repositories
+- Several repositories in tabs: drag them to reorder them, group them into collapsible folders
 - Automatic refresh when files, branches or tags change, and when the window regains focus; `F5`, `Ctrl+O`
 - Repositories are read in the background: large ones do not freeze the window
 - English and French interface: follows the system language, or pick one in **View > Language**
@@ -36,6 +37,7 @@ Licensed under GPL-3.0-or-later.
 | `src/git/flow.rs`, `src/git/forge.rs` | Branch flow (prefixes, bases, finishing a branch) and pull request URLs |
 | `src/loader.rs`, `src/git/watch.rs` | Background loading of a repository, and detection of its changes |
 | `src/graph.rs` | Computes the lanes of the commit graph (unit tested) |
+| `src/tabs.rs` | Order and folders of the repository tabs (unit tested) |
 | `src/app.rs` | Application state, tabs, actions, persistence |
 | `src/ui/` | **egui** views: toolbar, sidebar, history, working copy, diff, dialogs |
 | `src/i18n.rs`, `locales/` | Interface language; one YAML file of translations per language (`rust-i18n`) |

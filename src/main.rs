@@ -11,6 +11,7 @@ mod i18n;
 mod loader;
 mod picker;
 mod ssh;
+mod tabs;
 mod ui;
 
 rust_i18n::i18n!("locales", fallback = "en");

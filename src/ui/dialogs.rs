@@ -5,6 +5,7 @@ use rust_i18n::t;
 
 use super::flow::{self, FinishDialog, FlowSettings, NewBranch};
 use super::push::{self, PushDialog, default_remote};
+use super::tabs::{self, FolderDialog};
 use crate::app::Action;
 use crate::git::{BranchInfo, Op, Repo, Snapshot};
 use crate::picker::Pick;
@@ -45,6 +46,7 @@ pub enum Dialog {
         name_edited: bool,
     },
     Push(PushDialog),
+    TabFolder(FolderDialog),
     Confirm {
         title: String,
         text: String,
@@ -260,6 +262,7 @@ pub fn show(
         let choice = match dialog {
             Dialog::NewBranch(d) => flow::show_new_branch(ui, d, actions),
             Dialog::Finish(d) => flow::show_finish(ui, d, repo, actions),
+            Dialog::TabFolder(d) => tabs::show_folder_dialog(ui, d, actions),
             Dialog::FlowSettings(d) => flow::show_settings(ui, d, actions),
             Dialog::DeleteBranch {
                 name,
