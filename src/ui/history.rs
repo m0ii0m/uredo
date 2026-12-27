@@ -1,6 +1,6 @@
 use eframe::egui::{
-    self, Align, Key, Layout, Margin, Modifiers, RichText, Sense, Stroke, Ui,
-    epaint::CubicBezierShape, pos2, vec2,
+    self, Align, CursorIcon, HighlightState, Key, Layout, Margin, Modifiers, Rect, RichText, Sense,
+    Stroke, Ui, epaint::CubicBezierShape, pos2, vec2,
 };
 use egui_extras::{Column, TableBuilder};
 use rust_i18n::t;
@@ -13,14 +13,27 @@ use crate::ui::{Dialog, diff, tags, widgets};
 const ROW_H: f32 = 22.0;
 const LANE_W: f32 = 14.0;
 const MAX_GRAPH_LANES: usize = 16;
+/// Height always left to the commit table above the details.
+const MIN_TABLE_H: f32 = 120.0;
+const MIN_DETAILS_H: f32 = 120.0;
+const MIN_FILES_W: f32 = 200.0;
+const MIN_DESCRIPTION_W: f32 = 160.0;
+const MIN_COLUMN_W: f32 = 40.0;
+const CELL_MARGIN: i8 = 4;
+/// Widths of the date, author and commit columns. The description takes the remaining space.
+type ColumnWidths = [f32; 3];
+const DEFAULT_WIDTHS: ColumnWidths = [115.0, 120.0, 72.0];
 
 pub fn show(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
     if tab.selected_commit.is_some() {
         egui::Panel::bottom("commit-details")
             .resizable(true)
             .default_size(ui.available_height() * 0.45)
-            .min_size(120.0)
-            .show(ui, |ui| details(ui, tab, actions));
+            .min_size(MIN_DETAILS_H)
+            .max_size((ui.available_height() - MIN_TABLE_H).max(MIN_DETAILS_H))
+            .show(ui, |ui| {
+                widgets::panel_contents(ui, |ui| details(ui, tab, actions));
+            });
     }
     keyboard_navigation(ui, tab, actions);
     table(ui, tab, actions);
@@ -71,25 +84,32 @@ fn table(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
         .and_then(|id| commits.iter().position(|c| c.id == id));
     let head = tab.snap.head.clone().unwrap_or_else(|| "HEAD".into());
 
+    let widths_id = ui.scope_id().with("history-columns");
+    let widths: ColumnWidths = ui
+        .data_mut(|d| d.get_persisted(widths_id))
+        .unwrap_or(DEFAULT_WIDTHS);
+
     let mut builder = TableBuilder::new(ui)
         .id_salt("history")
         .striped(true)
-        .resizable(true)
+        // The default, 200, makes a short table overflow on the details.
+        .min_scrolled_height(0.0)
         .sense(Sense::click())
-        .cell_margin(Margin::symmetric(4, 0))
+        .cell_margin(Margin::symmetric(CELL_MARGIN, 0))
         .cell_layout(Layout::left_to_right(Align::Center))
         .column(Column::exact(graph_w))
-        .column(Column::remainder().at_least(160.0).clip(true))
-        .column(Column::initial(115.0).clip(true))
-        .column(Column::initial(120.0).clip(true))
-        .column(Column::initial(72.0).clip(true));
+        .column(Column::remainder().at_least(MIN_DESCRIPTION_W).clip(true));
+    for w in widths {
+        builder = builder.column(Column::exact(w));
+    }
     if tab.scroll_to_commit {
         if let Some(i) = selected {
             builder = builder.scroll_to_row(i, None);
         }
         tab.scroll_to_commit = false;
     }
-    builder
+    let mut header = Vec::with_capacity(5);
+    let body = builder
         .header(20.0, |mut h| {
             let titles = [
                 String::new(),
@@ -100,6 +120,8 @@ fn table(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
             ];
             for title in titles {
                 h.col(|ui| {
+                    // The response of a cell has its rectangle of the previous frame.
+                    header.push(ui.max_rect());
                     ui.strong(title);
                 });
             }
@@ -145,6 +167,71 @@ fn table(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
                 r.context_menu(|ui| commit_menu(ui, &tab.snap, c, &head, actions));
             });
         });
+    let bottom = body.inner_rect.bottom();
+    if let Some(widths) = column_handles(ui, &header, bottom, widths) {
+        ui.data_mut(|d| d.insert_persisted(widths_id, widths));
+    }
+}
+
+/// Draws the lines between the columns, and returns the new widths when one is dragged.
+/// `header`: inside of the header cells, without their margins.
+///
+/// The handles of `egui_extras` only suit a table whose columns keep their width: with them, the
+/// description would not follow the width of the window.
+fn column_handles(
+    ui: &Ui,
+    header: &[Rect],
+    bottom: f32,
+    widths: ColumnWidths,
+) -> Option<ColumnWidths> {
+    let mut new_widths = None;
+    let idle = ui.visuals().table_resize_stroke();
+    for (i, cell) in header.iter().enumerate().skip(1) {
+        let x = cell.left() - f32::from(CELL_MARGIN);
+        let line = Rect::from_x_y_ranges(x..=x, cell.top()..=bottom);
+        // The graph is as wide as its lanes: nothing to resize on its right.
+        let Some(column) = i.checked_sub(2) else {
+            ui.painter().vline(x, line.y_range(), idle);
+            continue;
+        };
+        let id = ui.scope_id().with(("history-column", column));
+        let grab = line.expand2(vec2(ui.style().interaction.resize_grab_radius_side, 0.0));
+        let r = ui
+            .interact(grab, id, Sense::click_and_drag())
+            .on_hover_and_drag_cursor(CursorIcon::ResizeColumn);
+        if r.double_clicked() {
+            new_widths = Some(DEFAULT_WIDTHS);
+        } else if r.dragged()
+            && let Some(pointer) = r.interact_pointer_pos()
+        {
+            let description = header[1].width();
+            new_widths = Some(move_column_edge(widths, description, column, pointer.x - x));
+        }
+        let state = HighlightState::new(r.hovered(), r.is_pointer_button_down_on());
+        let stroke = ui.resize_line_stroke(id, state, idle);
+        ui.painter().vline(x, line.y_range(), stroke);
+    }
+    new_widths
+}
+
+/// Moves the left edge of a column by `dx`: only the two columns around it change.
+fn move_column_edge(
+    mut widths: ColumnWidths,
+    description: f32,
+    column: usize,
+    dx: f32,
+) -> ColumnWidths {
+    let room_left = match column {
+        0 => description - MIN_DESCRIPTION_W,
+        _ => widths[column - 1] - MIN_COLUMN_W,
+    };
+    let room_right = widths[column] - MIN_COLUMN_W;
+    let dx = dx.clamp(-room_left.max(0.0), room_right.max(0.0));
+    if column > 0 {
+        widths[column - 1] += dx;
+    }
+    widths[column] -= dx;
+    widths
 }
 
 fn paint_graph(ui: &mut Ui, row: &GraphRow, c: &CommitInfo, is_head: bool) {
@@ -278,76 +365,81 @@ fn details(ui: &mut Ui, tab: &RepoTab, actions: &mut Vec<Action>) {
     egui::Panel::left("commit-files")
         .resizable(true)
         .default_size((ui.available_width() * 0.35).clamp(200.0, 420.0))
-        .min_size(200.0)
+        .min_size(MIN_FILES_W)
+        .max_size((ui.available_width() - diff::MIN_WIDTH).max(MIN_FILES_W))
         .show(ui, |ui| {
-            egui::ScrollArea::vertical()
-                .id_salt("commit-meta")
-                .max_height(ui.available_height() * 0.45)
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    egui::Grid::new("commit-meta-grid")
-                        .num_columns(2)
-                        .spacing([8.0, 2.0])
-                        .show(ui, |ui| {
-                            ui.weak(t!("history.commit"));
-                            ui.add(egui::Label::new(
-                                RichText::new(c.id.to_string()).monospace(),
-                            ));
-                            ui.end_row();
-                            ui.weak(t!("history.author"));
-                            ui.label(format!("{} <{}>", c.author, c.email));
-                            ui.end_row();
-                            ui.weak(t!("history.date"));
-                            ui.label(widgets::format_time(c.time));
-                            ui.end_row();
-                            if !c.parents.is_empty() {
-                                ui.weak(t!("history.parents"));
-                                ui.horizontal(|ui| {
-                                    for p in &c.parents {
-                                        if ui
-                                            .link(RichText::new(&p.to_string()[..8]).monospace())
-                                            .clicked()
-                                        {
-                                            actions.push(Action::SelectCommit(*p));
-                                        }
-                                    }
-                                });
+            widgets::panel_contents(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("commit-meta")
+                    .max_height(ui.available_height() * 0.45)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        egui::Grid::new("commit-meta-grid")
+                            .num_columns(2)
+                            .spacing([8.0, 2.0])
+                            .show(ui, |ui| {
+                                ui.weak(t!("history.commit"));
+                                let id = RichText::new(c.id.to_string()).monospace();
+                                ui.add(egui::Label::new(id).truncate());
                                 ui.end_row();
-                            }
-                        });
-                    ui.add_space(4.0);
-                    ui.add(egui::Label::new(c.message.trim_end()).wrap());
-                });
-            ui.separator();
-            egui::ScrollArea::vertical()
-                .id_salt("commit-files-list")
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    for (i, (f, _)) in tab.commit_files.iter().enumerate() {
-                        ui.horizontal(|ui| {
-                            widgets::state_badge(ui, f.state);
-                            let label = match &f.old_path {
-                                Some(old) => format!("{old} → {}", f.path),
-                                None => f.path.clone(),
-                            };
-                            let r = ui.add(
-                                egui::Button::selectable(
-                                    tab.selected_commit_file == Some(i),
-                                    label,
-                                )
-                                .truncate(),
-                            );
-                            if r.clicked() {
-                                actions.push(Action::SelectCommitFile(i));
-                            }
-                            r.context_menu(|ui| {
-                                if ui.button(t!("common.copy_path")).clicked() {
-                                    ui.ctx().copy_text(f.path.clone());
+                                ui.weak(t!("history.author"));
+                                let author = format!("{} <{}>", c.author, c.email);
+                                ui.add(egui::Label::new(author).truncate());
+                                ui.end_row();
+                                ui.weak(t!("history.date"));
+                                ui.label(widgets::format_time(c.time));
+                                ui.end_row();
+                                if !c.parents.is_empty() {
+                                    ui.weak(t!("history.parents"));
+                                    ui.horizontal(|ui| {
+                                        for p in &c.parents {
+                                            if ui
+                                                .link(
+                                                    RichText::new(&p.to_string()[..8]).monospace(),
+                                                )
+                                                .clicked()
+                                            {
+                                                actions.push(Action::SelectCommit(*p));
+                                            }
+                                        }
+                                    });
+                                    ui.end_row();
                                 }
                             });
-                        });
-                    }
-                });
+                        ui.add_space(4.0);
+                        ui.add(egui::Label::new(c.message.trim_end()).wrap());
+                    });
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .id_salt("commit-files-list")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        for (i, (f, _)) in tab.commit_files.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                widgets::state_badge(ui, f.state);
+                                let label = match &f.old_path {
+                                    Some(old) => format!("{old} → {}", f.path),
+                                    None => f.path.clone(),
+                                };
+                                let r = ui.add(
+                                    egui::Button::selectable(
+                                        tab.selected_commit_file == Some(i),
+                                        label,
+                                    )
+                                    .truncate(),
+                                );
+                                if r.clicked() {
+                                    actions.push(Action::SelectCommitFile(i));
+                                }
+                                r.context_menu(|ui| {
+                                    if ui.button(t!("common.copy_path")).clicked() {
+                                        ui.ctx().copy_text(f.path.clone());
+                                    }
+                                });
+                            });
+                        }
+                    });
+            });
         });
     let file = tab
         .selected_commit_file
@@ -358,4 +450,28 @@ fn details(ui: &mut Ui, tab: &RepoTab, actions: &mut Vec<Action>) {
         file.map(|(_, d)| d),
         None,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn column_edge_resizes_its_two_neighbors() {
+        let w = [100.0, 100.0, 100.0];
+        // The description takes or gives the difference.
+        assert_eq!(move_column_edge(w, 500.0, 0, -30.0), [130.0, 100.0, 100.0]);
+        assert_eq!(move_column_edge(w, 500.0, 1, 30.0), [130.0, 70.0, 100.0]);
+        assert_eq!(move_column_edge(w, 500.0, 2, -30.0), [100.0, 70.0, 130.0]);
+    }
+
+    #[test]
+    fn column_edge_stops_at_the_minimum_widths() {
+        let w = [100.0, 100.0, 100.0];
+        assert_eq!(move_column_edge(w, 200.0, 0, -900.0), [140.0, 100.0, 100.0]);
+        assert_eq!(move_column_edge(w, 500.0, 1, 900.0), [160.0, 40.0, 100.0]);
+        assert_eq!(move_column_edge(w, 500.0, 2, -900.0), [100.0, 40.0, 160.0]);
+        // Already too narrow: nothing moves.
+        assert_eq!(move_column_edge(w, 100.0, 0, -10.0), w);
+    }
 }

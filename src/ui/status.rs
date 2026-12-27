@@ -5,77 +5,88 @@ use crate::app::{Action, RepoTab};
 use crate::git::{FileEntry, FileState, Op};
 use crate::ui::{Dialog, diff, push, widgets};
 
+/// Height always left to the files and their diff above the commit box.
+const MIN_FILES_H: f32 = 160.0;
+const MIN_COMMIT_BOX_H: f32 = 110.0;
+const MIN_FILES_W: f32 = 200.0;
+
 pub fn show(ui: &mut Ui, tab: &mut RepoTab, busy: bool, actions: &mut Vec<Action>) {
     egui::Panel::bottom("commit-box")
         .resizable(true)
         .default_size(150.0)
-        .min_size(110.0)
-        .show(ui, |ui| commit_box(ui, tab, actions));
+        .min_size(MIN_COMMIT_BOX_H)
+        .max_size((ui.available_height() - MIN_FILES_H).max(MIN_COMMIT_BOX_H))
+        .show(ui, |ui| {
+            widgets::panel_contents(ui, |ui| commit_box(ui, tab, actions));
+        });
 
     let files_w = (ui.available_width() * 0.38).clamp(220.0, 480.0);
     egui::Panel::left("wd-files")
         .resizable(true)
         .default_size(files_w)
-        .min_size(200.0)
+        .min_size(MIN_FILES_W)
+        .max_size((ui.available_width() - diff::MIN_WIDTH).max(MIN_FILES_W))
         .show(ui, |ui| {
-            let unborn = tab.snap.head_oid.is_none();
-            let half = (ui.available_height() / 2.0 - 40.0).max(60.0);
+            widgets::panel_contents(ui, |ui| {
+                let unborn = tab.snap.head_oid.is_none();
+                let half = (ui.available_height() / 2.0 - 40.0).max(60.0);
 
-            let staged = &tab.snap.status.staged;
-            ui.horizontal(|ui| {
-                ui.strong(t!("workdir.staged", count = staged.len()));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui
-                        .add_enabled(
-                            !staged.is_empty(),
-                            egui::Button::new(t!("workdir.unstage_all")).small(),
-                        )
-                        .clicked()
-                    {
-                        actions.push(Action::Git(Op::UnstageAll { unborn }));
-                    }
+                let staged = &tab.snap.status.staged;
+                ui.horizontal(|ui| {
+                    ui.strong(t!("workdir.staged", count = staged.len()));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui
+                            .add_enabled(
+                                !staged.is_empty(),
+                                egui::Button::new(t!("workdir.unstage_all")).small(),
+                            )
+                            .clicked()
+                        {
+                            actions.push(Action::Git(Op::UnstageAll { unborn }));
+                        }
+                    });
                 });
-            });
-            egui::ScrollArea::vertical()
-                .id_salt("staged")
-                .max_height(half)
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    if staged.is_empty() {
-                        ui.weak(t!("workdir.no_staged"));
-                    }
-                    for f in staged {
-                        file_row(ui, tab, f, true, actions);
-                    }
-                });
-            ui.separator();
+                egui::ScrollArea::vertical()
+                    .id_salt("staged")
+                    .max_height(half)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        if staged.is_empty() {
+                            ui.weak(t!("workdir.no_staged"));
+                        }
+                        for f in staged {
+                            file_row(ui, tab, f, true, actions);
+                        }
+                    });
+                ui.separator();
 
-            let unstaged = &tab.snap.status.unstaged;
-            ui.horizontal(|ui| {
-                ui.strong(t!("workdir.unstaged", count = unstaged.len()));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui
-                        .add_enabled(
-                            !unstaged.is_empty(),
-                            egui::Button::new(t!("workdir.stage_all")).small(),
-                        )
-                        .clicked()
-                    {
-                        actions.push(Action::Git(Op::StageAll));
-                    }
+                let unstaged = &tab.snap.status.unstaged;
+                ui.horizontal(|ui| {
+                    ui.strong(t!("workdir.unstaged", count = unstaged.len()));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui
+                            .add_enabled(
+                                !unstaged.is_empty(),
+                                egui::Button::new(t!("workdir.stage_all")).small(),
+                            )
+                            .clicked()
+                        {
+                            actions.push(Action::Git(Op::StageAll));
+                        }
+                    });
                 });
+                egui::ScrollArea::vertical()
+                    .id_salt("unstaged")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if unstaged.is_empty() {
+                            ui.weak(t!("workdir.clean"));
+                        }
+                        for f in unstaged {
+                            file_row(ui, tab, f, false, actions);
+                        }
+                    });
             });
-            egui::ScrollArea::vertical()
-                .id_salt("unstaged")
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    if unstaged.is_empty() {
-                        ui.weak(t!("workdir.clean"));
-                    }
-                    for f in unstaged {
-                        file_row(ui, tab, f, false, actions);
-                    }
-                });
         });
 
     let title = tab.selected_wd.as_ref().map(|(staged, path)| {

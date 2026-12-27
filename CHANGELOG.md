@@ -20,6 +20,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Hunk headers are a little taller, and their text no longer goes under the buttons: hover it to
   read a long one entirely
 
+### Fixed
+
+- The commit history no longer shows through the commit details when they are enlarged a lot
+- Shrinking a panel below the width of its contents no longer leaves an empty area next to it
+- The commit table always fills the width of the window: the description takes the space left by the
+  other columns. Double-click the edge of a column to restore the default widths
+
 ## [0.8.0] - 2026-12-27
 
 ### Added

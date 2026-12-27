@@ -1,6 +1,6 @@
 //! Small shared drawing helpers.
 
-use eframe::egui::{self, Color32, CornerRadius, RichText, Ui};
+use eframe::egui::{self, Color32, CornerRadius, RichText, Ui, UiBuilder};
 
 use crate::git::{FileState, RefKind, RefLabel};
 
@@ -18,6 +18,17 @@ pub const LANE_COLORS: [Color32; 8] = [
 
 pub fn lane_color(lane: usize) -> Color32 {
     LANE_COLORS[lane % LANE_COLORS.len()]
+}
+
+/// Lays out the contents of a resizable panel without letting them change its size.
+///
+/// egui makes a panel at least as big as its contents, but clips them to the size asked by the
+/// pointer: dragging the edge below the size of the contents would leave an empty area.
+pub fn panel_contents<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
+    let rect = ui.max_rect();
+    let result = add_contents(&mut ui.new_child(UiBuilder::new().max_rect(rect)));
+    ui.advance_cursor_after_rect(rect);
+    result
 }
 
 pub fn ref_badge(ui: &mut Ui, r: &RefLabel) -> egui::Response {
