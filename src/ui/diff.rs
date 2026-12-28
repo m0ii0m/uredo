@@ -131,6 +131,9 @@ enum Part {
     Selection,
 }
 
+/// Width the panels next to a diff leave to it.
+pub const MIN_WIDTH: f32 = 200.0;
+
 /// Draws a diff. Only the visible lines are laid out, so huge diffs stay fast.
 /// With `staging`, its hunks and lines can be staged, unstaged or discarded.
 pub fn show(

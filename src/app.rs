@@ -827,7 +827,11 @@ impl eframe::App for UredoApp {
                 egui::Panel::left("sidebar")
                     .resizable(true)
                     .default_size(230.0)
-                    .show(ui, |ui| ui::sidebar::show(ui, tab, &mut actions));
+                    .show(ui, |ui| {
+                        ui::widgets::panel_contents(ui, |ui| {
+                            ui::sidebar::show(ui, tab, &mut actions);
+                        });
+                    });
                 egui::CentralPanel::default_margins().show(ui, |ui| match tab.view {
                     View::Status => ui::status::show(ui, tab, busy, &mut actions),
                     View::History => ui::history::show(ui, tab, &mut actions),
