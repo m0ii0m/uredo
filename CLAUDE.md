@@ -42,7 +42,7 @@ cargo deny check licenses                    # dependency license allow-list (de
 ## Library version gotchas
 
 - **egui/eframe 0.38**: `eframe::App::ui(&mut self, ui: &mut egui::Ui, …)` (not `update`), unified `egui::Panel::left/right/top/bottom(..).show(ui, ..)`, `CentralPanel::default_margins()`, `egui::Modal`. `Id::new` is deprecated (`Id::unique` / `IdSalt`). Check the sources in `~/.cargo/registry` rather than relying on older egui APIs.
-- **git2 0.21** (default features off, no OpenSSL): string getters return `Result<Option<&str>>`; prefer the `*_bytes()` variants with lossy UTF-8 conversion.
+- **git2 0.22** (default features off, no OpenSSL): string getters return `Result<&str>`, or `Result<Option<&str>>` when the value may be missing; prefer the `*_bytes()` variants with lossy UTF-8 conversion. Statuses and working-copy diffs rewrite stale index entries by default: always set `update_index(false)`, reads must not touch the repository.
 
 ## Conventions
 

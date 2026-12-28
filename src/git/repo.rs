@@ -293,7 +293,7 @@ impl Repo {
             .inner
             .remotes()?
             .iter()
-            .filter_map(|r| r.ok().flatten().map(str::to_owned))
+            .filter_map(|r| r.ok().map(str::to_owned))
             .collect();
         let remote_urls = remotes
             .iter()
@@ -352,7 +352,7 @@ impl Repo {
         let config = self.inner.config()?.snapshot()?;
         for b in self.inner.branches(Some(kind))? {
             let (branch, _) = b?;
-            let Some(name) = branch.name()?.map(str::to_owned) else {
+            let Some(name) = branch.name().ok().map(str::to_owned) else {
                 continue;
             };
             if kind == BranchType::Remote && name.ends_with("/HEAD") {
@@ -379,7 +379,7 @@ impl Repo {
                 base,
                 is_head: branch.is_head(),
                 upstream_ref,
-                upstream: upstream.and_then(|u| u.name().ok().flatten().map(str::to_owned)),
+                upstream: upstream.and_then(|u| u.name().ok().map(str::to_owned)),
                 name,
                 ahead,
                 behind,
@@ -465,12 +465,7 @@ impl Repo {
 
     fn tags(&self) -> Result<Vec<(String, Oid)>> {
         let mut out = Vec::new();
-        for name in self
-            .inner
-            .tag_names(None)?
-            .iter()
-            .filter_map(|r| r.ok().flatten())
-        {
+        for name in self.inner.tag_names(None)?.iter().filter_map(|r| r.ok()) {
             if let Ok(r) = self.inner.find_reference(&format!("refs/tags/{name}"))
                 && let Ok(c) = r.peel_to_commit()
             {
@@ -566,7 +561,8 @@ impl Repo {
         opts.include_untracked(true)
             .recurse_untracked_dirs(true)
             .renames_head_to_index(true)
-            .include_ignored(false);
+            .include_ignored(false)
+            .update_index(false);
         let mut st = WorkdirStatus::default();
         for e in self.inner.statuses(Some(&mut opts))?.iter() {
             let s = e.status();
@@ -635,11 +631,12 @@ impl Repo {
     /// unstaged (index → working tree).
     pub fn workdir_diff(&self, path: &str, staged: bool) -> Result<FileDiff> {
         let mut opts = DiffOptions::new();
-        opts.pathspec(path)
+        opts.pathspec(path)?
             .disable_pathspec_match(true)
             .include_untracked(true)
             .recurse_untracked_dirs(true)
-            .show_untracked_content(true);
+            .show_untracked_content(true)
+            .update_index(false);
         let diff = if staged {
             let head_tree = self.inner.head().ok().and_then(|h| h.peel_to_tree().ok());
             self.inner
