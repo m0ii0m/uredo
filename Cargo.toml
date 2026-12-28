@@ -12,7 +12,7 @@ anyhow = "1.0.105"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 eframe = { version = "0.38.0", features = ["persistence"] }
 egui_extras = "0.38"
-git2 = { version = "0.21.0", default-features = false }
+git2 = { version = "0.22.0", default-features = false }
 keyring = "4.2"
 notify-debouncer-mini = "0.8.0"
 pollster = "1.0"
