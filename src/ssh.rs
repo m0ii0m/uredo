@@ -6,6 +6,10 @@ use std::hash::{Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
+use std::sync::mpsc::{self, Receiver};
+use std::time::Duration;
+
+use rust_i18n::t;
 
 /// Set in the environment of git: uredo was started as an askpass helper.
 pub const ASKPASS_ENV: &str = "UREDO_ASKPASS";
@@ -18,6 +22,13 @@ pub const STATE_ENV: &str = "UREDO_ASKPASS_STATE";
 pub const QUIET_ENV: &str = "UREDO_ASKPASS_QUIET";
 
 const KEYRING_SERVICE: &str = "uredo";
+
+/// How long to wait for the system keyring. It may be asking the user to
+/// unlock it, but it may also never answer (e.g. a GNOME Keyring daemon that
+/// was restarted and no longer shows its prompts).
+const KEYRING_TIMEOUT: Duration = Duration::from_secs(15);
+/// The same, once the keyring has failed to answer the current git command.
+const KEYRING_RETRY_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// What ssh or git is asking for.
 #[derive(Debug, PartialEq, Eq)]
@@ -79,20 +90,90 @@ fn keyring_entry(key: &str) -> keyring::Result<keyring::Entry> {
     keyring::Entry::new(KEYRING_SERVICE, &format!("ssh-key:{key}"))
 }
 
+/// Runs `f` in a thread of its own, since keyring calls cannot be interrupted.
+fn in_background<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    rx
+}
+
+/// Runs a change of the keyring; the error can be shown to the user.
+fn change_keyring(
+    timeout: Duration,
+    f: impl FnOnce() -> keyring::Result<()> + Send + 'static,
+) -> Result<(), String> {
+    match in_background(f).recv_timeout(timeout) {
+        Ok(result) => result.map_err(|e| e.to_string()),
+        Err(_) => Err(t!("error.keyring_silent").into_owned()),
+    }
+}
+
+fn read_passphrase(key: &str) -> Receiver<Option<String>> {
+    let key = key.to_owned();
+    in_background(move || keyring_entry(&key).ok()?.get_password().ok())
+}
+
 /// Passphrase of `key` saved in the system keyring.
 pub fn saved_passphrase(key: &str) -> Option<String> {
-    keyring_entry(key).ok()?.get_password().ok()
+    read_passphrase(key).recv_timeout(KEYRING_TIMEOUT).ok()?
 }
 
-pub fn save_passphrase(key: &str, passphrase: &str) -> keyring::Result<()> {
-    keyring_entry(key)?.set_password(passphrase)
+pub fn save_passphrase(key: &str, passphrase: &str) -> Result<(), String> {
+    let (key, passphrase) = (key.to_owned(), passphrase.to_owned());
+    change_keyring(KEYRING_TIMEOUT, move || {
+        keyring_entry(&key)?.set_password(&passphrase)
+    })
 }
 
-pub fn forget_passphrase(key: &str) -> keyring::Result<()> {
-    match keyring_entry(key)?.delete_credential() {
-        Err(keyring::Error::NoEntry) => Ok(()),
-        other => other,
+pub fn forget_passphrase(key: &str) -> Result<(), String> {
+    let key = key.to_owned();
+    change_keyring(KEYRING_TIMEOUT, move || {
+        match keyring_entry(&key)?.delete_credential() {
+            Err(keyring::Error::NoEntry) => Ok(()),
+            other => other,
+        }
+    })
+}
+
+/// Answer of the keyring to an askpass helper.
+pub enum Saved {
+    Passphrase(String),
+    /// Nothing saved for this key, or no usable keyring.
+    Missing,
+    /// No answer in time: it may still come through the receiver.
+    Late(Receiver<Option<String>>),
+}
+
+/// Like [`saved_passphrase`], for an askpass helper: the keyring is only
+/// waited for once per git command, which may run ssh several times.
+pub fn saved_passphrase_for_git(key: &str) -> Saved {
+    let silent = std::env::var_os(STATE_ENV).map(|dir| PathBuf::from(dir).join("keyring-silent"));
+    let timeout = if silent.as_ref().is_some_and(|f| f.exists()) {
+        KEYRING_RETRY_TIMEOUT
+    } else {
+        KEYRING_TIMEOUT
+    };
+    let reply = read_passphrase(key);
+    match reply.recv_timeout(timeout) {
+        Ok(Some(passphrase)) => Saved::Passphrase(passphrase),
+        Ok(None) => Saved::Missing,
+        Err(_) => {
+            if let Some(file) = silent {
+                mark(&file);
+            }
+            Saved::Late(reply)
+        }
     }
+}
+
+/// Creates an empty file in the state folder of the current git command.
+pub fn mark(file: &Path) {
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(file, "");
 }
 
 /// File marking that the keyring passphrase of `key` was given to the ssh
@@ -209,6 +290,17 @@ mod tests {
             ssh_command(Path::new("/tmp/it's")),
             r"ssh -i '/tmp/it'\''s' -o IdentitiesOnly=yes"
         );
+    }
+
+    #[test]
+    fn a_silent_keyring_is_an_error() {
+        let (_blocker, never) = mpsc::channel::<()>();
+        let result = change_keyring(Duration::from_millis(20), move || {
+            let _ = never.recv();
+            Ok(())
+        });
+        assert_eq!(result, Err(t!("error.keyring_silent").into_owned()));
+        assert_eq!(change_keyring(KEYRING_TIMEOUT, || Ok(())), Ok(()));
     }
 
     #[test]

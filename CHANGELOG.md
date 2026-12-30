@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Fetch, pull and push no longer hang forever when the system keyring is locked and does not answer:
+  after 15 seconds, the passphrase is asked in a window. Saving or forgetting a passphrase then shows
+  an error, and opening the settings no longer freezes uredo
+
 ## [0.9.0] - 2026-12-28
 
 ### Added

@@ -634,14 +634,14 @@ impl UredoApp {
                 if let (Some(key), Some(passphrase)) = (&ssh_key, passphrase)
                     && let Err(e) = ssh::save_passphrase(&key.to_string_lossy(), &passphrase)
                 {
-                    self.error(&t!("error.keyring"), e.to_string());
+                    self.error(&t!("error.keyring"), e);
                 }
                 self.worker.set_ssh_key(ssh_key.clone());
                 self.ssh_key = ssh_key;
             }
             Action::ForgetPassphrase(key) => {
                 if let Err(e) = ssh::forget_passphrase(&key) {
-                    self.error(&t!("error.keyring"), e.to_string());
+                    self.error(&t!("error.keyring"), e);
                 }
             }
         }
