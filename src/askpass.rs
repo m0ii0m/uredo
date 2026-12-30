@@ -2,11 +2,14 @@
 //! set when they need a passphrase, a password or a host key confirmation.
 //! The answer is written to stdout; a non-zero exit code means "cancelled".
 
+use std::sync::mpsc::Receiver;
+use std::time::Duration;
+
 use eframe::egui::{self, Align, Key, Layout, RichText};
 use rust_i18n::t;
 
 use crate::i18n::Language;
-use crate::ssh::{self, Prompt};
+use crate::ssh::{self, Prompt, Saved};
 
 /// Whether uredo was started as an askpass helper.
 pub fn requested() -> bool {
@@ -31,30 +34,43 @@ pub fn run() -> ! {
 fn answer(question: &str) -> Option<String> {
     let prompt = Prompt::parse(question);
     let mut refused = false;
-    if let Prompt::Passphrase { key } = &prompt
-        && let Some(saved) = ssh::saved_passphrase(key)
-    {
-        match ssh::keyring_marker(key) {
+    let mut late = None;
+    if let Prompt::Passphrase { key } = &prompt {
+        if ssh::keyring_marker(key).is_some_and(|marker| marker.exists()) {
             // ssh asks again: the saved passphrase was refused.
-            Some(marker) if marker.exists() => refused = true,
-            Some(marker) => {
-                if let Some(dir) = marker.parent() {
-                    let _ = std::fs::create_dir_all(dir);
+            refused = true;
+        } else {
+            match ssh::saved_passphrase_for_git(key) {
+                Saved::Passphrase(saved) => {
+                    mark_given(key);
+                    return Some(saved);
                 }
-                let _ = std::fs::write(&marker, "");
-                return Some(saved);
+                Saved::Missing => {}
+                Saved::Late(reply) => late = Some(reply),
             }
-            None => return Some(saved),
         }
     }
     if std::env::var_os(ssh::QUIET_ENV).is_some() {
         return None;
     }
-    ask(question, prompt, refused)
+    ask(question, prompt, refused, late)
 }
 
-/// Shows the question in a small window.
-fn ask(question: &str, prompt: Prompt, refused: bool) -> Option<String> {
+/// Remembers that ssh got the saved passphrase of `key`.
+fn mark_given(key: &str) {
+    if let Some(marker) = ssh::keyring_marker(key) {
+        ssh::mark(&marker);
+    }
+}
+
+/// Shows the question in a small window. `late`: the keyring has not answered
+/// yet; its answer closes the window.
+fn ask(
+    question: &str,
+    prompt: Prompt,
+    refused: bool,
+    late: Option<Receiver<Option<String>>>,
+) -> Option<String> {
     let mut result = None;
     let size = if prompt == Prompt::HostKey {
         [600.0, 200.0]
@@ -79,6 +95,7 @@ fn ask(question: &str, prompt: Prompt, refused: bool) -> Option<String> {
         question: question.trim().to_owned(),
         prompt,
         refused,
+        late,
         input: String::new(),
         remember: false,
         result: &mut result,
@@ -91,12 +108,31 @@ struct AskWindow<'a> {
     question: String,
     prompt: Prompt,
     refused: bool,
+    late: Option<Receiver<Option<String>>>,
     input: String,
     remember: bool,
     result: &'a mut Option<String>,
 }
 
 impl AskWindow<'_> {
+    /// Uses the answer of the keyring if it comes after all, e.g. because the
+    /// user has just unlocked it.
+    fn poll_keyring(&mut self, ctx: &egui::Context) {
+        let Some(reply) = &self.late else { return };
+        let Ok(saved) = reply.try_recv() else {
+            ctx.request_repaint_after(Duration::from_millis(250));
+            return;
+        };
+        self.late = None;
+        if let Some(saved) = saved
+            && let Prompt::Passphrase { key } = &self.prompt
+        {
+            mark_given(key);
+            *self.result = Some(saved);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
     fn submit(&mut self, ctx: &egui::Context, answer: String) {
         if self.remember
             && let Prompt::Passphrase { key } = &self.prompt
@@ -117,6 +153,7 @@ impl eframe::App for AskWindow<'_> {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.poll_keyring(&ctx);
         egui::CentralPanel::default_margins().show(ui, |ui| {
             if ui.input(|i| i.key_pressed(Key::Escape)) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -149,6 +186,9 @@ impl eframe::App for AskWindow<'_> {
             if self.refused {
                 ui.colored_label(ui.visuals().warn_fg_color, t!("askpass.refused"));
             }
+            if self.late.is_some() {
+                ui.colored_label(ui.visuals().warn_fg_color, t!("error.keyring_silent"));
+            }
             ui.add_space(4.0);
             let secret = self.prompt != Prompt::Visible;
             let field = ui.add(
@@ -160,7 +200,11 @@ impl eframe::App for AskWindow<'_> {
                 field.request_focus();
             }
             if matches!(self.prompt, Prompt::Passphrase { .. }) {
-                ui.checkbox(&mut self.remember, t!("askpass.remember"));
+                // Saving would wait for the keyring as well.
+                ui.add_enabled(
+                    self.late.is_none(),
+                    egui::Checkbox::new(&mut self.remember, t!("askpass.remember")),
+                );
             }
             ui.add_space(8.0);
             let mut ok = ui.input(|i| i.key_pressed(Key::Enter));

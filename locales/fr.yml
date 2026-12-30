@@ -77,6 +77,7 @@ error:
   bare_repo: "les dépôts « bare » ne sont pas pris en charge"
   spawn_git: "Impossible de lancer git : %{error}"
   keyring: "Erreur du trousseau du système"
+  keyring_silent: "Le trousseau du système est verrouillé ou ne répond pas."
 
 ongoing:
   merge: "Fusion en cours"

@@ -79,6 +79,7 @@ error:
   bare_repo: "bare repositories are not supported"
   spawn_git: "Could not run git: %{error}"
   keyring: "System keyring error"
+  keyring_silent: "The system keyring is locked or does not answer."
 
 ongoing:
   merge: "Merge in progress"
